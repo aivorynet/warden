@@ -10,10 +10,15 @@ fn bad(msg: &str) -> io::Error {
 
 /// Directories that hold the manifest, one per browser, for the current user.
 ///
-/// On Windows there is one directory and the registry keys point to it.
+/// On Windows there is one directory and the registry keys point to it. When Warden runs
+/// from an MSIX package (Microsoft Store), the directory is in the `LocalState` folder of the
+/// package, see [`package_local_state`].
 pub fn manifest_dirs() -> io::Result<Vec<PathBuf>> {
     let var = |k: &str| std::env::var_os(k).map(PathBuf::from);
     if cfg!(windows) {
+        if let Some(state) = package_local_state() {
+            return Ok(vec![state.join("native-host")]);
+        }
         let base = var("LOCALAPPDATA").ok_or_else(|| bad("LOCALAPPDATA is not set"))?;
         return Ok(vec![base.join("Aivory").join("Warden").join("native-host")]);
     }
@@ -32,6 +37,28 @@ pub fn manifest_dirs() -> io::Result<Vec<PathBuf>> {
         ]
     };
     Ok(dirs)
+}
+
+/// The `LocalState` folder of the MSIX package that runs this process. `None` when the
+/// process has no package identity, and on other systems.
+///
+/// A packaged process sees a private copy of a new folder under `%LOCALAPPDATA%`, so the
+/// browser would not find a manifest there. The `LocalState` folder has the same path inside
+/// and outside the package.
+#[cfg(windows)]
+pub fn package_local_state() -> Option<PathBuf> {
+    let folder = windows::Storage::ApplicationData::Current()
+        .ok()?
+        .LocalFolder()
+        .ok()?;
+    let path = folder.Path().ok()?.to_string_lossy();
+    (!path.is_empty()).then(|| PathBuf::from(path))
+}
+
+/// The `LocalState` folder of the MSIX package. Always `None` outside Windows.
+#[cfg(not(windows))]
+pub fn package_local_state() -> Option<PathBuf> {
+    None
 }
 
 fn file_name() -> String {

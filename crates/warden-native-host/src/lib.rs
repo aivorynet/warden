@@ -17,7 +17,9 @@ mod register;
 
 pub use frame::{MAX_MESSAGE, read_message, write_message};
 pub use manifest::{HOST_NAME, host_manifest, valid_extension_id};
-pub use register::{manifest_dirs, register, register_in, unregister, unregister_in};
+pub use register::{
+    manifest_dirs, package_local_state, register, register_in, unregister, unregister_in,
+};
 
 use async_trait::async_trait;
 use serde_json::{Value, json};

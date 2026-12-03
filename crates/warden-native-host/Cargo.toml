@@ -16,6 +16,10 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
 
+[target.'cfg(windows)'.dependencies]
+# The LocalState folder of the MSIX package (Store build), see register::manifest_dirs.
+windows = { version = "0.62", features = ["Storage", "Storage_Search"] }
+
 [dev-dependencies]
 tempfile = "3"
 tokio = { workspace = true, features = ["rt", "macros", "io-util"] }

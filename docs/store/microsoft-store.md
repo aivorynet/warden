@@ -55,10 +55,17 @@ Free and open source (MIT)
 
 ## Submission options: restricted capabilities
 
+unvirtualizedResources was denied on 2026-12-03 (policy 10.6.3) and is removed from the package.
+Tested without it (Windows 11 26300, test package): the login entries and native host keys reach the real
+HKCU because reg.exe runs as a child process outside the package context. An in-process write under
+HKCU\Software stays in the package. HKCU\Environment, files outside AppData and existing AppData folders
+are real. A new folder under AppData goes to the private package copy: the vault and settings of a first
+install (Windows deletes them when the user uninstalls the app). The native host manifest is in the
+package LocalState folder. Not tested: Windows 10, the desktop app started from the Start menu.
+
 ```
 runFullTrust: AIVory Warden is a desktop app with a background rotation daemon and a command-line tool (aivory-warden.exe). The daemon runs at sign-in and calls provider APIs (GitLab, AWS, Cloudflare, OpenAI) over HTTPS to create and revoke the user's own access tokens.
 
-unvirtualizedResources: Warden writes per-user state that other programs must read, so write virtualization is disabled: (1) the HKCU Run entry that starts the rotation daemon at sign-in, (2) the native messaging host registration under HKCU\Software\Microsoft\Edge\NativeMessagingHosts and HKCU\Software\Google\Chrome\NativeMessagingHosts that lets our browser extension "Save to Warden" talk to the app, (3) the MCP server entry in the config files of AI tools (for example %USERPROFILE%\.claude.json), and (4) the .env files in the user's own projects, which are the purpose of the app. With virtualization these writes would be invisible to the browser, the AI tools and the user. All paths point to the app alias %LOCALAPPDATA%\Microsoft\WindowsApps\aivory-warden.exe, so they survive updates.
 ```
 
 ## Notes for certification

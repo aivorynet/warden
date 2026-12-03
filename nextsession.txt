@@ -148,5 +148,25 @@ STORES (2026-11-27):
 - Microsoft Store submission 1 (2026.11.1 MSIX) IN CERTIFICATION since 2026-11-27. Listing, capability answers,
   IARC done (docs/store/microsoft-store.md). Partner Center was broken for a day (listings API 400), then worked.
 - Chrome Web Store: Paul filled in the Privacy tab and submitted (per Paul). Waiting for review.
-NEXT: wait for both reviews; then Edge Add-ons (Paul enrolls), add its ID to EXTENSION_IDS, release 2026.11.2
+- 2026.11.2 released (GitHub run 45961052834): desktop app registers the extension on start, starts the daemon
+  itself, Edge id ioimbnknaooclmljbkkejjmmmondinno. MS Store: certification of 2026.11.1 cancelled, 2026.11.2 MSIX
+  submitted (in certification). Edge Add-ons item 422bb062-150d-4afc-8234-f22f350a9131 (Store ID 0RDCKGHG33R5):
+  Paul publishes (3 privacy certifications are his). Homebrew formula updated to 2026.11.2 (tap 4b60151).
+NEXT (old): wait for both reviews; then Edge Add-ons (Paul enrolls), add its ID to EXTENSION_IDS, release 2026.11.2
 (vendored libdbus, wix version bump, Homebrew formula update). Test the Store MSIX installed (tray, login entry, Hello).
+
+MS STORE CERT FAIL (branch store-no-unvirtualized, 2026-12-03, NOT committed):
+- 2026.11.2 MSIX failed certification: 10.6.3, restricted capability unvirtualizedResources denied.
+- Test (loose test package without the capability, removed afterwards; Windows 11 26300):
+  in the package context (PreventBreakaway) HKCU\Software writes (Run, Edge NMH) are redirected, HKCU\Environment
+  is real. Through the app alias, reg.exe child processes write the real HKCU (Warden uses reg.exe for Run + NMH).
+  Files outside AppData and existing AppData folders: real. Only NEW folders under AppData: private copy.
+  Not tested: Windows 10 19041, desktop app started from the Start menu. Never write HKCU in-process in the Store build.
+- Side effect: the first test ran outside the package and added a native-host pairing entry + native-host.token
+  in Paul's real %APPDATA%ivory\Warden\config (09:50). The token is valid.
+- Fix: capability + desktop6 lines removed from AppxManifest.xml. Native host manifest goes to the package LocalState
+  (warden-native-host package_local_state, windows crate Storage API, no unsafe). Verified in the test package.
+- Vault/config of a Store install now live in the private copy: deleted on uninstall, not shared with a winget CLI.
+- Gates green (279 tests). cargo deny advisories fails on main too: curve25519-dalek (AVX-512), not from this change.
+- Paul approved (2026-12-03): commit, release 2026.11.3, replace the MSIX, resubmit.
+NEXT: wait for certification; then test the Store install (tray, login entry, extension, Hello).

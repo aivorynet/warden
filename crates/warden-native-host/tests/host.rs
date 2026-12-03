@@ -168,3 +168,14 @@ fn register_writes_and_removes() {
     assert!(!files[0].exists());
     unregister_in(&dirs).unwrap();
 }
+
+#[test]
+fn unpackaged_process_uses_the_normal_manifest_dir() {
+    // A test process has no MSIX package identity.
+    assert_eq!(warden_native_host::package_local_state(), None);
+    let dirs = warden_native_host::manifest_dirs().unwrap();
+    assert_eq!(dirs.len(), if cfg!(windows) { 1 } else { 2 });
+    if cfg!(windows) {
+        assert!(dirs[0].ends_with(r"Aivory\Warden\native-host"));
+    }
+}

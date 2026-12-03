@@ -7,9 +7,8 @@
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
   xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
-  xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap uap3 desktop desktop6 rescap">
+  IgnorableNamespaces="uap uap3 desktop rescap">
 
   <Identity Name="{{IDENTITY_NAME}}" Publisher="{{PUBLISHER}}" Version="{{VERSION}}" ProcessorArchitecture="x64" />
 
@@ -17,13 +16,13 @@
     <DisplayName>AIVory Warden</DisplayName>
     <PublisherDisplayName>{{PUBLISHER_DISPLAY}}</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
-    <!-- Warden writes real per-user state that other programs read: the login entry of the
-         rotation daemon (HKCU Run), the native messaging host of the browser extension
-         (HKCU\Software\Microsoft\Edge|Google\Chrome\NativeMessagingHosts), the MCP server entry
-         in the config files of AI tools, and .env files in the user's projects. Virtualized
-         writes would be invisible to the browser, the AI tools and the user. -->
-    <desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>
-    <desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>
+    <!-- No restricted capability unvirtualizedResources (the Store denied it, 2026-12-03).
+         Tested on Windows 11 26300 without it: Warden writes the login entries and the native
+         host keys with reg.exe, a child process outside the package context, so they reach the
+         real HKCU. HKCU\Environment and files outside AppData (.env files,
+         %USERPROFILE%\.claude.json) are real too. A new folder under %APPDATA% or %LOCALAPPDATA%
+         goes to the private package copy, so the native host manifest lives in the package
+         LocalState folder, which the browser can read (warden-native-host package_local_state). -->
   </Properties>
 
   <Dependencies>
@@ -61,6 +60,5 @@
   <Capabilities>
     <Capability Name="internetClient" />
     <rescap:Capability Name="runFullTrust" />
-    <rescap:Capability Name="unvirtualizedResources" />
   </Capabilities>
 </Package>

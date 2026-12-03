@@ -1,4 +1,4 @@
-# Install Aivory Warden
+# Install AIVory Warden
 
 Every release has six CLI archives, `SHA256SUMS`, the install scripts, the desktop bundles and the Edge extension zip. The release page is <https://github.com/aivorynet/warden/releases>.
 
@@ -6,11 +6,9 @@ Archive names: `aivory-warden-<target>.tar.gz` (macOS, Linux) or `.zip` (Windows
 
 ## Windows
 
-```powershell
-winget install Aivory.Warden
-scoop bucket add aivory https://github.com/aivorynet/scoop-bucket
-scoop install aivory-warden
-```
+Get it from the [Microsoft Store](https://apps.microsoft.com/detail/9MZ0VQZ1V112). The Store version is signed and updates itself.
+
+winget and Scoop packages are not published yet.
 
 Or run the script:
 

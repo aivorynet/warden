@@ -1,4 +1,4 @@
-# Aivory Warden
+# AIVory Warden
 
 <p align="center">
   <b>Your access tokens renew themselves.</b><br>
@@ -21,7 +21,7 @@
   <a href="https://aivory.net/coffee/"><img src="docs/images/coffee-mug.svg" width="64" height="64" alt="Buy Paul a coffee"></a>
 </p>
 
-Aivory Warden is a local, open-source token manager for Windows, macOS and Linux. It keeps your
+AIVory Warden is a local, open-source token manager for Windows, macOS and Linux. It keeps your
 tokens in an encrypted vault. A background daemon rotates them before they end, writes the new
 value to every file, environment variable and SSH host that uses it, checks it, and revokes the
 old one. Your AI agents call APIs through Warden's MCP server and never read a token.
@@ -53,12 +53,11 @@ used them on a real desktop yet. Website: [aivory.net/warden](https://aivory.net
 
 ## Install
 
-**Windows:**
+**Windows:** get it from the [Microsoft Store](https://apps.microsoft.com/detail/9MZ0VQZ1V112).
+The Store version is signed and updates itself. Or use the script:
 
 ```powershell
-winget install Aivory.Warden
-# or: scoop install aivory-warden
-# or: irm https://github.com/aivorynet/warden/releases/latest/download/install.ps1 | iex
+irm https://github.com/aivorynet/warden/releases/latest/download/install.ps1 | iex
 ```
 
 **macOS and Linux** (Homebrew):
@@ -80,15 +79,15 @@ The scripts check the SHA-256 of the download against `SHA256SUMS`. Add `--servi
 `-Service` (PowerShell) to start the daemon at login, and `--extension` or `-Extension` to register
 the browser native host. See [docs/INSTALL.md](docs/INSTALL.md) for all options.
 
-The builds have no code signature yet. winget and Homebrew avoid the warnings. If you download an
+Only the Microsoft Store build has a code signature. The Store and Homebrew avoid the warnings. If you download an
 installer from the releases page yourself, Windows SmartScreen warns at the first start
 ("More info" > "Run anyway"). On macOS, right-click the app and select "Open".
 
 ### Browser extension
 
-"Save to Warden" is in review at the Chrome Web Store. Until it is live, load it by hand:
-`edge://extensions` or `chrome://extensions` > Developer mode > Load unpacked > `extension/dist`.
-Then run `awd extension install` once. See [extension/README.md](extension/README.md).
+Get "Save to Warden" from the
+[Chrome Web Store](https://chromewebstore.google.com/detail/cdmagnhjmcoacgpdhhpncannfgikcfob)
+(Chrome and Edge). Then run `awd extension install` once. See [extension/README.md](extension/README.md).
 
 ## Quick start
 
@@ -208,7 +207,7 @@ through" in the app or run `awd coffee --paid`. The coffee note never blocks a r
 | `crates/warden-coffee` | The honor-system coffee note |
 | `apps/desktop` | Tauri 2 desktop app with tray |
 | `extension/` | "Save to Warden" browser extension (Manifest V3) |
-| `packaging/` | Install scripts, Homebrew, Scoop, winget |
+| `packaging/` | Install scripts, Homebrew, Scoop and winget manifests (not published yet), MSIX |
 
 ## Build and test
 

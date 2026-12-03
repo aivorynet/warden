@@ -183,4 +183,10 @@ NEXT: wait for certification; then test the Store install (tray, login entry, ex
   Paul typed the letter U+00D8; the parser counted bytes -> "must have 25 characters after A3". Fix in 2026.11.4:
   parser maps O-with-stroke and other zero look-alikes to 0, I/L/| to 1, Unicode dashes to -, counts chars and
   says how many it found; kit shows the key in Instrument Sans with a hint. Paul's vault opens with the fixed parser.
-- 2026.11.4: commit, tag, push, MSIX upload + Store submission (Paul approved).
+- 2026.11.4 (561d808, tag pushed to GitLab + GitHub): MSIX uploaded, Store submission 2 APPROVED + LIVE (2026-12-03).
+  Paul: unlock now works if he types 0 in place of the O-with-stroke; with 2026.11.4 the typed key works as is.
+- winget PR opened (Paul approved 2026-12-03): https://github.com/microsoft/winget-pkgs/pull/496043 (Aivory.Warden 2026.11.4, fork branch madppiper:aivory-warden-2026.11.4). Add winget to README/INSTALL after the merge.
+- winget PR 496043: checks 01-06 pass; CLA bot comment but no Needs-CLA label (CLA on record as ilscipio GmbH).
+- Real rotation test AWS IAM / Cloudflare / OpenAI: WAITING for Paul's test credentials in C:\Users\pp\warden-test\
+  (cloudflare.txt, aws.json, openai.txt, optional openai-project.txt). Load with `awd add --secret-stdin` into a
+  scratch test vault; never rotate production tokens.

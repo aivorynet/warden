@@ -9,7 +9,7 @@ use std::time::Duration;
 use uuid::Uuid;
 use warden_core::{
     CreateRequest, Item, ItemId, ItemKind, Provider, ProviderKind, Result, RotateRequest,
-    RotationClass, SecretValue, WardenError, provider_token_name,
+    RotationClass, SecretValue, SinkStatus, WardenError, provider_token_name,
 };
 
 const DEAD_CREDENTIAL: &str =
@@ -546,7 +546,43 @@ impl Engine {
             out.push(o);
             self.checkpoint(&format!("sink{i}"))?;
         }
+        self.record_sink_status(item.id, &out);
         Ok(out)
+    }
+
+    /// Save the result of each place in the item (vault op, so it survives a restart and
+    /// syncs). A failed place keeps its last write time. A failure here never fails the
+    /// rotation. The error text is short and holds no secret value.
+    fn record_sink_status(&self, id: ItemId, outcomes: &[SinkOutcome]) {
+        let now = self.clock.now();
+        let res = self.with_vault(|v| {
+            let Some(mut cur) = v.get(&id).cloned() else {
+                return Ok(());
+            };
+            // The user changed the places during the rotation: the results do not fit.
+            if cur.sinks.len() != outcomes.len() {
+                return Ok(());
+            }
+            cur.sink_status
+                .resize(outcomes.len(), SinkStatus::default());
+            for (st, o) in cur.sink_status.iter_mut().zip(outcomes) {
+                if o.ok {
+                    st.last_written_at = Some(now);
+                    st.last_error = None;
+                } else {
+                    let msg = o.error.as_deref().unwrap_or("write failed");
+                    st.last_error = Some(msg.chars().take(200).collect());
+                }
+            }
+            let mut secrets: BTreeMap<String, SecretValue> = BTreeMap::new();
+            for n in v.secret_names(&id) {
+                secrets.insert(n.clone(), v.secret(&id, &n)?);
+            }
+            v.put(cur, secrets)
+        });
+        if let Err(e) = res {
+            tracing::warn!("cannot save the place results: {e}");
+        }
     }
 
     /// Complete or resume every journal entry. Call it once on startup.

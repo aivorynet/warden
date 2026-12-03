@@ -26,6 +26,7 @@ fn item_with(id: ItemId, name: &str) -> Item {
         mcp: McpPolicy::default(),
         rotator_device: DeviceId::new(),
         tags: Vec::new(),
+        sink_status: Vec::new(),
     }
 }
 

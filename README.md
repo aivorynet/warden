@@ -116,7 +116,9 @@ awd exec "GitLab admin" -- glab auth status
 ```
 
 Run `awd --help` for all commands. Print the Emergency Kit when `awd init` shows it, and store it
-somewhere safe. The vault needs your password and the Secret Key. Nobody can recover them for you.
+somewhere safe. The vault needs your password and the Secret Key. On a device that created or
+joined the vault, Warden keeps the Secret Key in the OS keychain, so you type only the password.
+A new device needs both. Nobody can recover them for you.
 
 ## Connect your AI tools
 

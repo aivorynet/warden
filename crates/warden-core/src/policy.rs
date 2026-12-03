@@ -153,7 +153,17 @@ mod tests {
             mcp: McpPolicy::default(),
             rotator_device: DeviceId::new(),
             tags: vec![],
+            sink_status: Vec::new(),
         }
+    }
+
+    #[test]
+    fn item_without_sink_status_decodes() {
+        // Items written by 2026.11.4 and older have no `sink_status` field.
+        let mut v = serde_json::to_value(item()).unwrap();
+        v.as_object_mut().unwrap().remove("sink_status");
+        let back: Item = serde_json::from_value(v).unwrap();
+        assert!(back.sink_status.is_empty());
     }
 
     #[test]

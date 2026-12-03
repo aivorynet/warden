@@ -1,8 +1,10 @@
 //! Cache of the vault key: OS keychain by default, 0600 key file as explicit opt-in.
 
-use crate::crypto::{Hex, hex_enc, verr};
+use crate::crypto::{Hex, SecretKey, hex_enc, verr};
 use crate::fsutil::atomic_write;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use warden_core::{Result, VaultId, WardenError};
 use zeroize::Zeroizing;
 
@@ -40,6 +42,86 @@ pub fn clear(vault_id: &VaultId) -> Result<()> {
     match entry(vault_id)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(verr(format!("keychain clear failed: {e}"))),
+    }
+}
+
+/// Where a device keeps the Secret Key of a vault, so that the password alone unlocks it.
+///
+/// One entry per vault id. The OS keychain implements it ([`OsSecretKeyStore`]); tests use
+/// [`MemorySecretKeyStore`].
+pub trait SecretKeyStore: Send + Sync {
+    /// Store the Secret Key of the vault. Replaces an old entry.
+    fn store(&self, vault_id: &VaultId, key: &SecretKey) -> Result<()>;
+    /// Load the Secret Key. Returns `None` when none is stored.
+    fn load(&self, vault_id: &VaultId) -> Result<Option<SecretKey>>;
+    /// Remove the Secret Key. No error when none exists.
+    fn clear(&self, vault_id: &VaultId) -> Result<()>;
+}
+
+/// The Secret Key in the OS keychain. The entry name is `<vault id>-secret-key` in the
+/// service `aivory-warden`, so it never clashes with the vault key entry.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct OsSecretKeyStore;
+
+fn sk_entry(vault_id: &VaultId) -> Result<keyring::Entry> {
+    keyring::Entry::new(SERVICE, &format!("{vault_id}-secret-key"))
+        .map_err(|e| verr(format!("keychain: {e}")))
+}
+
+impl SecretKeyStore for OsSecretKeyStore {
+    fn store(&self, vault_id: &VaultId, key: &SecretKey) -> Result<()> {
+        sk_entry(vault_id)?
+            .set_secret(key.as_bytes())
+            .map_err(|e| verr(format!("keychain store failed: {e}")))
+    }
+
+    fn load(&self, vault_id: &VaultId) -> Result<Option<SecretKey>> {
+        match sk_entry(vault_id)?.get_secret() {
+            Ok(b) => {
+                let b = Zeroizing::new(b);
+                let arr: [u8; 16] = b
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| verr("keychain entry has a bad length"))?;
+                Ok(Some(SecretKey::from_bytes(arr)?))
+            }
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(verr(format!("keychain load failed: {e}"))),
+        }
+    }
+
+    fn clear(&self, vault_id: &VaultId) -> Result<()> {
+        match sk_entry(vault_id)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(verr(format!("keychain clear failed: {e}"))),
+        }
+    }
+}
+
+/// A Secret Key store in memory. For tests.
+#[derive(Debug, Default)]
+pub struct MemorySecretKeyStore {
+    keys: Mutex<HashMap<String, [u8; 16]>>,
+}
+
+impl SecretKeyStore for MemorySecretKeyStore {
+    fn store(&self, vault_id: &VaultId, key: &SecretKey) -> Result<()> {
+        let mut m = self.keys.lock().unwrap_or_else(|p| p.into_inner());
+        m.insert(vault_id.to_string(), *key.as_bytes());
+        Ok(())
+    }
+
+    fn load(&self, vault_id: &VaultId) -> Result<Option<SecretKey>> {
+        let m = self.keys.lock().unwrap_or_else(|p| p.into_inner());
+        m.get(&vault_id.to_string())
+            .map(|b| SecretKey::from_bytes(*b))
+            .transpose()
+    }
+
+    fn clear(&self, vault_id: &VaultId) -> Result<()> {
+        let mut m = self.keys.lock().unwrap_or_else(|p| p.into_inner());
+        m.remove(&vault_id.to_string());
+        Ok(())
     }
 }
 
@@ -109,6 +191,18 @@ mod tests {
         }
         c.clear().unwrap();
         assert!(c.load().unwrap().is_none());
+    }
+
+    #[test]
+    fn memory_secret_key_store_roundtrip() {
+        let s = MemorySecretKeyStore::default();
+        let id = VaultId::new();
+        let sk = SecretKey::generate();
+        assert!(s.load(&id).unwrap().is_none());
+        s.store(&id, &sk).unwrap();
+        assert!(s.load(&id).unwrap().unwrap() == sk);
+        s.clear(&id).unwrap();
+        assert!(s.load(&id).unwrap().is_none());
     }
 
     /// Touches the real OS keychain. Run with `cargo test -- --ignored`.

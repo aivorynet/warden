@@ -16,7 +16,7 @@ function mk(n: number, name: string, provider: ProviderKind, admin: boolean, nex
   return {
     id: uid(n), name, slug: name, kind: admin ? { type: "admin" } : { type: "derived", parent: uid(1) },
     provider: { kind: provider, config: {} }, provider_token_id: null,
-    expires_at: nextIn === null ? iso(26 * DAY) : iso(nextIn + 40 * DAY), created_at: iso(-60 * DAY), rotated_at: iso(-14 * DAY),
+    expires_at: nextIn === null ? iso(26 * DAY) : iso(nextIn + 40 * DAY), created_at: iso(-60 * DAY), rotated_at: iso(-14 * DAY), sink_status: sinks.map(() => ({ last_written_at: iso(-14 * DAY), last_error: null })),
     policy: { auto_rotate: provider !== "manual", interval: 14 * DAY, lead_time: 7 * DAY, grace: 600 },
     sinks, mcp: { allowed_hosts: ["gitlab.com"], header_name: "PRIVATE-TOKEN", header_template: "{{secret}}", run_with_secret: false },
     tags: [], ...extra,
@@ -67,7 +67,7 @@ const sampleStatus: Record<string, Pick<Summary, "status" | "last_error" | "next
   [uid(5)]: { status: "failed", last_error: "build-02 refused the SSH key. The new token is safe in the vault.", next_retry: iso(3600) },
 };
 
-const status = (): Status => ({ version: "2026.11.0", locked: false, device_id: "0193f2c4-8e1a-7b3d-9a52-4c6e1f0d0014", item_count: items.length, inbox_count: inbox.length });
+const status = (): Status => ({ version: "2026.11.0", locked: false, device_id: "0193f2c4-8e1a-7b3d-9a52-4c6e1f0d0014", item_count: items.length, inbox_count: inbox.length, secret_key_stored: true });
 const coffee = (): Coffee => ({ paid_year: paidYear, reminder_due: false, link: "https://buy.stripe.com/5kQbJ3csm21Xfz64DhdjO00", pledged, ticket: "AIVW-2026-6909", price_label: "pay what you want, 5 EUR suggested" });
 const summary = (i: Item): Summary => ({
   id: i.id, name: i.name, provider: i.provider.kind, kind: i.kind, expires_at: i.expires_at,

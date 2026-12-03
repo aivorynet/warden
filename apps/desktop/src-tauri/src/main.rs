@@ -13,7 +13,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 
 type Shared<'a> = State<'a, Arc<Daemon>>;
@@ -243,6 +243,16 @@ async fn run_daemon(d: Shared<'_>) -> Result<(), String> {
     d.run_daemon().await
 }
 
+/// Show and focus the main window. With a route (`inbox`, `settings`, or an item id) the
+/// main window opens that screen. The tray popup uses this.
+#[tauri::command]
+fn show_main(app: AppHandle, route: Option<String>) {
+    tray::show_main(&app);
+    if let Some(r) = route {
+        let _ = app.emit("navigate", r);
+    }
+}
+
 #[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
     if !url.starts_with("https://") {
@@ -352,11 +362,16 @@ fn main() {
             set_app_prefs,
             set_open_at_login,
             open_url,
+            show_main,
             mcp_setup_list,
             mcp_setup_connect,
             mcp_setup_remove
         ])
         .on_window_event(|window, event| {
+            // Only the main window decides about quit. The tray popup handles its own close.
+            if window.label() != "main" {
+                return;
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle();
                 if app.state::<PrefStore>().get().hide_on_close() {

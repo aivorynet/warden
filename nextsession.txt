@@ -190,3 +190,35 @@ NEXT: wait for certification; then test the Store install (tray, login entry, ex
 - Real rotation test AWS IAM / Cloudflare / OpenAI: WAITING for Paul's test credentials in C:\Users\pp\warden-test\
   (cloudflare.txt, aws.json, openai.txt, optional openai-project.txt). Load with `awd add --secret-stdin` into a
   scratch test vault; never rotate production tokens.
+- HIDDEN DAEMON START (branch hidden-daemon-start, 2026-12-03, NOT committed): the Run entry started the console
+  exe, so a terminal window opened at login. Run value is now `"%SystemRoot%\System32\conhost.exe" --headless
+  "<exe>" daemon` (tested with the Store alias: daemon runs, status answers). `daemon` start rewrites an old entry
+  (service::upgrade_run_entry), so 2026.11.4 users get the fix with the next release. Paul's Run entry rewritten by hand.
+  Gates green for aivory-warden (fmt, clippy, tests). Needs a release to reach the Store build.
+- DESIGN FIXES (same branch, 2026-12-03, NOT committed): Fable design review (12 items) -> fixes in apps/desktop/ui:
+  kit confirm (type last 5 chars), wizard "Next" keeps a typed place, inbox Review + inline reject confirm,
+  no auto-redraw while a form is open (data-keep-open), Retry now + Open token on failed tokens, place Remove,
+  empty states, error page + sticky error toasts, "The service does not run" screen (re-check 20 s), Lock in top bar,
+  focus-visible, aria radiogroups, contrast (--rust-text #A8330A, --mute #5C5F63), labels, one word per thing,
+  no window.confirm, step counts. npm run build green; mock UI checked with headless Edge screenshots.
+  Open from the review: "Test this place" (canvas only), artboards for code-only screens, place status per sink
+  (needs warden-core data). Not tested in the real Tauri app.
+- COMPACT UI + PASSWORD UNLOCK (same branch, 2026-12-03, NOT committed, Paul approved design + warden-core change):
+  - New compact design docs/design/Compact*.dc.html (Fable). UI rebuilt: sidebar + list + detail, 900x600 window,
+    search Ctrl+K, status dot + word. Poster CSS scoped to .poster (first-run screens only).
+  - Tray popup window (label "tray", index.html#tray, screens_tray.ts, tray.css, tray.rs; left click toggles,
+    right click = old menu; show_main command). NOT clicked in the real tray yet.
+  - Password-only unlock: Secret Key stored in the OS keychain (service aivory-warden, entry <vault id>-secret-key)
+    on init/join/full unlock; Request::Unlock secret_key optional; error secret_key_needed; StatusInfo.secret_key_stored;
+    LockForget removes it. Deviates from PLAN.md line 19 (Paul asked 2026-12-03). OsSecretKeyStore not run on a real keychain.
+  - Per-place status: Item.sink_status [{last_written_at,last_error}] in sinks order, written by the engine (op log).
+  - Workspace gates green (287 tests), npm run build green, mock screenshots checked. Not run in the real Tauri app.
+NEXT: Paul tests a local build (new daemon + app) or the next Store release; then commit, release.
+- FIX (2026-12-03): `claude mcp add` put `-e WARDEN_TOKEN=..` before the name; -e is variadic and took the name.
+  Name now first (mcp_setup.rs). Bug is in the Store build 2026.11.4 too. Paul confirmed in the test app.
+- First-run screens redesigned to fit 900x600 / 760x520 without scroll (Fable). Ticket was empty: tray.css .tr clash.
+- TEST CLEANUP OPEN: test app (WARDEN_HOME=scratchpad\warden-test-home) pointed Claude Desktop + Claude Code MCP
+  entries at target\release + test token, and overwrote Edge/Chrome native host keys (old value: Store LocalState
+  manifest C:\Users\pp\AppData\Local\Packages\AIVoryInc.AIVoryWarden_prx0hbp2bnamt\LocalState\native-host\net.aivory.warden.json).
+  Restore: reg add both keys; Store alias `aivory-warden.exe mcp-setup` for claude-desktop + claude-code;
+  `awd lock --forget` in the test home; delete the test home; check HKCU Run AivoryWarden = conhost + Store alias.

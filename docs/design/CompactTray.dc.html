@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Warden · Compact · Tray popup</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anybody:wdth,wght@50..150,100..900&amp;family=Instrument+Sans:wght@400;600&amp;family=Martian+Mono:wght@400;600&amp;display=swap">
+<style>
+body{margin:0;background:#DCDDDD}
+a{color:#111213}
+button{font:inherit;color:inherit;border-radius:0;cursor:pointer}
+</style>
+</helmet>
+<div role="menu" aria-label="Warden tray popup" style="width: 360px; height: 440px; box-sizing: border-box; overflow: hidden; border: 1px solid #111213; background: #F2F2F1; color: #111213; font-family: 'Instrument Sans', system-ui, sans-serif; font-size: 13px; line-height: 1.35; display: flex; flex-direction: column">
+  <div style="display: flex; align-items: center; gap: 8px; height: 40px; flex: none; box-sizing: border-box; padding: 0 14px; background: #DCDDDD; border-bottom: 1px solid #A9ABAD"><svg role="img" aria-label="AIVory" width="35" height="12" viewBox="0 0 403 138"><path d="M-0,136.215l13.916,0l62.676,-111.474l62.578,111.474l13.968,0l-76.484,-136.215l-76.654,136.215Z" fill="#111213"></path><path d="M200.399,136.215l11.439,0l-0.026,-136.215l-11.413,0l0,136.215Z" fill="#111213"></path><path d="M325.722,111.475l-62.661,-111.436l-13.932,-0.039l76.593,136.215l76.593,-136.215l-13.917,0l-62.676,111.475Z" fill="#111213"></path></svg><span style="width: 1px; height: 12px; background: #111213"></span><span style="font-family: 'Martian Mono', monospace; font-size: 10px; font-weight: 600; letter-spacing: 0.1em">WARDEN</span><span style="margin-left: auto"><span style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 400; color: #111213; white-space: nowrap"><span style="width: 8px; height: 8px; border-radius: 50%; flex: none; box-sizing: border-box; background: #22C55E"></span>Unlocked</span></span></div>
+  <div style="display: flex; justify-content: space-between; align-items: flex-end; height: 30px; flex: none; box-sizing: border-box; padding: 0 14px 6px; font-family: 'Martian Mono', monospace; font-size: 10px; font-weight: 600; letter-spacing: 0.04em; color: #A8330A; border-bottom: 1px solid #A9ABAD"><span>NEEDS YOU</span><span style="font-weight: 400; color: #54575B">2</span></div>
+  <div style="display: flex; align-items: center; gap: 10px; height: 52px; flex: none; box-sizing: border-box; padding: 0 14px; border-bottom: 1px solid #DEDFDF"><span style="width: 8px; height: 8px; border-radius: 50%; flex: none; box-sizing: border-box; background: #C63D0C"></span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px"><span style="font-weight: 600">openai-agents-prod</span><span style="font-size: 12px; color: #54575B">build-02 refused the SSH key.</span></span><button type="button" style="height: 26px; padding: 0 12px; font-size: 12px; font-weight: 600; white-space: nowrap; border: 1px solid #111213; background: transparent">Retry</button></div>
+  <div style="display: flex; align-items: center; gap: 10px; height: 52px; flex: none; box-sizing: border-box; padding: 0 14px; border-bottom: 1px solid #DEDFDF"><span style="width: 8px; height: 8px; border-radius: 50%; flex: none; box-sizing: border-box; background: #8A8C8F"></span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px"><span style="font-weight: 600">github-actions-pat</span><span style="font-size: 12px; color: #54575B">Manual token. Renew it by 5 Dec.</span></span><button type="button" style="height: 26px; padding: 0 12px; font-size: 12px; font-weight: 600; white-space: nowrap; border: 1px solid #111213; background: transparent">Open</button></div>
+  <div style="display: flex; justify-content: space-between; align-items: flex-end; height: 30px; flex: none; box-sizing: border-box; padding: 0 14px 6px; font-family: 'Martian Mono', monospace; font-size: 10px; font-weight: 600; letter-spacing: 0.04em; color: #111213; border-bottom: 1px solid #A9ABAD"><span>DUE SOON</span><span style="font-weight: 400; color: #54575B">3 THIS WEEK</span></div>
+  <div style="display: flex; align-items: center; gap: 10px; height: 36px; flex: none; box-sizing: border-box; padding: 0 14px; border-bottom: 1px solid #DEDFDF"><span style="width: 8px; height: 8px; border-radius: 50%; flex: none; box-sizing: border-box; background: #111213"></span><span style="flex: 1">cloudflare-dns</span><span style="font-family: 'Martian Mono', monospace; font-size: 10px; color: #54575B">in 18 h</span></div>
+  <div style="display: flex; align-items: center; gap: 10px; height: 36px; flex: none; box-sizing: border-box; padding: 0 14px; border-bottom: 1px solid #DEDFDF"><span style="width: 8px; height: 8px; border-radius: 50%; flex: none; box-sizing: border-box; background: #22C55E"></span><span style="flex: 1">gitlab-ci-deploy</span><span style="font-family: 'Martian Mono', monospace; font-size: 10px; color: #54575B">in 3 days</span></div>
+  <div style="display: flex; align-items: center; gap: 10px; height: 36px; flex: none; box-sizing: border-box; padding: 0 14px; border-bottom: 1px solid #DEDFDF"><span style="width: 8px; height: 8px; border-radius: 50%; flex: none; box-sizing: border-box; background: #22C55E"></span><span style="flex: 1">slack-alerts-bot</span><span style="font-family: 'Martian Mono', monospace; font-size: 10px; color: #54575B">in 6 days</span></div>
+  <div style="padding: 10px 14px 0; font-size: 12px; color: #54575B">14 tokens. Next rotation in 18 h.</div>
+  <span style="flex: 1"></span>
+  <div style="display: flex; gap: 8px; padding: 12px 14px; border-top: 1px solid #A9ABAD">
+    <button type="button" role="menuitem" style="flex: 1; height: 32px; border: 1px solid #111213; background: #111213; color: #F2F2F1; font-size: 13px; font-weight: 600">Open Warden</button>
+    <button type="button" role="menuitem" style="height: 32px; padding: 0 14px; border: 1px solid #111213; background: transparent; font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 7px"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#111213" stroke-width="1.4" aria-hidden="true" style="flex: none"><rect x="3.5" y="7" width="9" height="6.5"></rect><path d="M5.5 7 V5.2 a2.5 2.5 0 0 1 5 0 V7"></path></svg>Lock</button>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":360,"height":440}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

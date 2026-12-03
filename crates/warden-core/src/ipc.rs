@@ -153,6 +153,10 @@ pub struct StatusInfo {
     pub item_count: usize,
     /// Number of pending inbox entries.
     pub inbox_count: usize,
+    /// This device holds the Secret Key of the vault in the OS keychain, so the password
+    /// alone unlocks the vault. The key itself never travels over IPC.
+    #[serde(default)]
+    pub secret_key_stored: bool,
 }
 
 /// A token that waits in the inbox (no value).
@@ -283,9 +287,10 @@ pub enum Request {
         /// Vault password.
         #[serde(serialize_with = "expose::serialize")]
         password: SecretValue,
-        /// Secret Key.
-        #[serde(serialize_with = "expose::serialize")]
-        secret_key: SecretValue,
+        /// Secret Key. Leave it out on a device that stores it: the daemon then reads it from
+        /// the OS keychain, or answers with the error code `secret_key_needed`.
+        #[serde(default, serialize_with = "expose::serialize_opt")]
+        secret_key: Option<SecretValue>,
     },
     /// Lock the vault.
     ///
@@ -468,7 +473,7 @@ mod tests {
     fn request_roundtrip_carries_secret_on_the_wire_only() {
         let req = Request::Unlock {
             password: SecretValue::new("pw"),
-            secret_key: SecretValue::new("sk"),
+            secret_key: Some(SecretValue::new("sk")),
         };
         assert!(!format!("{req:?}").contains("pw\""));
         let j = serde_json::to_string(&req).unwrap();

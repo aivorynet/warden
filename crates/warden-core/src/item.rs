@@ -75,6 +75,21 @@ pub struct Item {
     pub rotator_device: DeviceId,
     /// Free tags.
     pub tags: Vec<String>,
+    /// Last write result of each place. Same order as `sinks`. A list that is shorter than
+    /// `sinks` (or empty) means that the missing places have no result yet.
+    #[serde(default)]
+    pub sink_status: Vec<SinkStatus>,
+}
+
+/// Result of the last write to one place of a token. Never holds a secret.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SinkStatus {
+    /// Time of the last successful write. `None` when the place was never written.
+    #[serde(default)]
+    pub last_written_at: Option<DateTime<Utc>>,
+    /// Short text of the last failure. `None` when the last write worked.
+    #[serde(default)]
+    pub last_error: Option<String>,
 }
 
 #[cfg(test)]

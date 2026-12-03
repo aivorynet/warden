@@ -23,7 +23,9 @@ use warden_engine::{
 };
 use warden_ipc::{Handler, Server, Session};
 use warden_mcp::proxy::{self, HttpCall};
-use warden_vault::{AuditAction, KeyFileCache, SecretKey, Vault, keychain};
+use warden_vault::{
+    AuditAction, KeyFileCache, OsSecretKeyStore, SecretKey, SecretKeyStore, Vault, keychain,
+};
 
 /// Longest rotation interval that a client without the `Full` capability may set.
 const MAX_PARTIAL_INTERVAL: Duration = Duration::from_secs(365 * 24 * 3600);
@@ -98,6 +100,8 @@ pub struct Daemon {
     clock: Arc<dyn Clock>,
     engine_cfg: EngineConfig,
     keychain_enabled: bool,
+    /// Where this device keeps the Secret Key. `None` when the keychain is off.
+    sk_store: Option<Arc<dyn SecretKeyStore>>,
     key_file: Option<KeyFileCache>,
     notifier: Arc<Notifier>,
     coffee_lock: Arc<Mutex<()>>,
@@ -184,6 +188,8 @@ impl Daemon {
             clock: Arc::new(SystemClock),
             engine_cfg,
             keychain_enabled: !flag("WARDEN_NO_KEYCHAIN"),
+            sk_store: (!flag("WARDEN_NO_KEYCHAIN"))
+                .then(|| Arc::new(OsSecretKeyStore) as Arc<dyn SecretKeyStore>),
             key_file: None,
             notifier,
             coffee_lock: Arc::new(Mutex::new(())),
@@ -275,6 +281,38 @@ impl Daemon {
             && let Err(e) = kf.clear()
         {
             tracing::warn!("cannot remove the key file: {e}");
+        }
+    }
+
+    /// The Secret Key that this device stores for the vault, if any.
+    fn stored_secret_key(&self, vid: &warden_core::VaultId) -> Option<SecretKey> {
+        let store = self.sk_store.as_ref()?;
+        match store.load(vid) {
+            Ok(k) => k,
+            Err(e) => {
+                tracing::warn!("cannot read the Secret Key from the keychain: {e}");
+                None
+            }
+        }
+    }
+
+    /// Store the Secret Key of the vault on this device. A failure is logged and ignored.
+    fn store_secret_key(&self, vid: &warden_core::VaultId, sk: &SecretKey) {
+        if let Some(store) = &self.sk_store
+            && let Err(e) = store.store(vid, sk)
+        {
+            tracing::warn!("cannot store the Secret Key in the keychain: {e}");
+        }
+    }
+
+    /// Remove the stored Secret Key of the vault from this device.
+    fn forget_secret_key(&self) {
+        if let Some(store) = &self.sk_store
+            && let Ok(dir) = self.vault_dir()
+            && let Some(vid) = vault_id_of(&dir)
+            && let Err(e) = store.clear(&vid)
+        {
+            tracing::warn!("cannot remove the Secret Key from the keychain: {e}");
         }
     }
 
@@ -428,27 +466,52 @@ impl Daemon {
         });
     }
 
-    async fn unlock(&self, password: SecretValue, secret_key: SecretValue) -> Response {
+    /// Unlock with the password. `secret_key` is `None` (or empty) on a known device: the
+    /// daemon then reads the key from the OS keychain. A full unlock stores the key.
+    async fn unlock(&self, password: SecretValue, secret_key: Option<SecretValue>) -> Response {
         if self.current().is_some() {
             return Response::Ok;
         }
-        let sk: SecretKey = match secret_key.expose().parse() {
-            Ok(k) => k,
-            Err(e) => return err_resp(&e),
-        };
         let dir = match self.vault_dir() {
             Ok(d) => d,
             Err(e) => return err_resp(&e),
         };
+        let vid = vault_id_of(&dir);
+        let given = secret_key.filter(|k| !k.expose().trim().is_empty());
+        let from_user = given.is_some();
+        let sk: SecretKey = match given {
+            Some(k) => match k.expose().parse() {
+                Ok(k) => k,
+                Err(e) => return err_resp(&e),
+            },
+            None => match vid.as_ref().and_then(|v| self.stored_secret_key(v)) {
+                Some(k) => k,
+                None => {
+                    return error(
+                        "secret_key_needed",
+                        "this device has no Secret Key: enter the Secret Key",
+                    );
+                }
+            },
+        };
         let local = self.paths.device_dir();
-        let opened =
-            tokio::task::spawn_blocking(move || Vault::open(&dir, password.expose(), &sk, &local))
-                .await;
+        let sk_copy = sk.clone();
+        let opened = tokio::task::spawn_blocking(move || {
+            Vault::open(&dir, password.expose(), &sk_copy, &local)
+        })
+        .await;
         let vault = match opened {
             Ok(Ok(v)) => v,
-            Ok(Err(_)) => return error("unlock_failed", "password or Secret Key is wrong"),
+            Ok(Err(_)) if from_user => {
+                return error("unlock_failed", "password or Secret Key is wrong");
+            }
+            Ok(Err(_)) => return error("unlock_failed", "password is wrong"),
             Err(e) => return error("internal", e.to_string()),
         };
+        // A full unlock stores the key: an old vault moves to password-only unlock.
+        if from_user {
+            self.store_secret_key(&vault.vault_id(), &sk);
+        }
         let cache = self.settings().keychain_cache;
         match self.install(vault, cache).await {
             Ok(()) => Response::Ok,
@@ -472,6 +535,9 @@ impl Daemon {
             }
         } else {
             self.forget_cached_key();
+        }
+        if forget {
+            self.forget_secret_key();
         }
         Response::Ok
     }
@@ -550,6 +616,7 @@ impl Daemon {
             mcp: draft.mcp,
             rotator_device: v.device_id(),
             tags: draft.tags,
+            sink_status: Vec::new(),
         })
     }
 
@@ -750,6 +817,17 @@ impl Daemon {
             item.name = n;
         }
         if let Some(s) = sinks {
+            // Keep the result of a place that stays. A new place has no result yet.
+            item.sink_status = s
+                .iter()
+                .map(|n| {
+                    item.sinks
+                        .iter()
+                        .position(|o| o == n)
+                        .and_then(|i| item.sink_status.get(i).cloned())
+                        .unwrap_or_default()
+                })
+                .collect();
             item.sinks = s;
         }
         if let Some(m) = mcp {
@@ -1096,6 +1174,12 @@ impl Daemon {
     }
 
     fn status(&self) -> Response {
+        let stored = self.sk_store.is_some()
+            && self
+                .vault_dir()
+                .ok()
+                .and_then(|d| vault_id_of(&d))
+                .is_some_and(|v| self.stored_secret_key(&v).is_some());
         let (locked, device, count) = match self.current() {
             Some(u) => {
                 let v = lock(&u.vault);
@@ -1113,6 +1197,7 @@ impl Daemon {
             device_id: device,
             item_count: count,
             inbox_count: self.inbox.count(),
+            secret_key_stored: stored,
         })
     }
 
@@ -1163,9 +1248,11 @@ impl Handler for Daemon {
                     Some(i) if session.capabilities().contains(&Capability::Full) => {
                         Response::Item(Box::new(i.clone()))
                     }
-                    // Other clients get no sink paths, hosts or key file paths.
+                    // Other clients get no sink paths, hosts or key file paths. Sink errors can
+                    // name them too.
                     Some(i) => Response::Item(Box::new(Item {
                         sinks: Vec::new(),
+                        sink_status: Vec::new(),
                         ..i.clone()
                     })),
                     None => error("not_found", format!("item {item}")),
@@ -1368,6 +1455,7 @@ mod tests {
         d.clock = Arc::new(FixedClock::new(
             chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 11, 24, 10, 0, 0).unwrap(),
         ));
+        d.sk_store = Some(Arc::new(warden_vault::MemorySecretKeyStore::default()));
         d
     }
 
@@ -1391,11 +1479,69 @@ mod tests {
         let r = d
             .unlock(
                 SecretValue::new("synthetic-password"),
-                SecretValue::new(sk.to_string()),
+                Some(SecretValue::new(sk.to_string())),
             )
             .await;
         assert!(matches!(r, Response::Ok));
         d
+    }
+
+    /// Read the stored Secret Key of the test vault.
+    fn stored_sk(d: &Daemon) -> Option<SecretKey> {
+        let vid = vault_id_of(&d.vault_dir().unwrap())?;
+        d.stored_secret_key(&vid)
+    }
+
+    #[tokio::test]
+    async fn full_unlock_stores_the_secret_key_and_status_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = quick_daemon(dir.path()).await;
+        assert!(stored_sk(&d).is_some());
+        let Response::Status(s) = d.status() else {
+            panic!("no status");
+        };
+        assert!(s.secret_key_stored);
+    }
+
+    #[tokio::test]
+    async fn unlock_without_key_uses_the_stored_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = quick_daemon(dir.path()).await;
+        d.lock_vault(false);
+        assert!(d.current().is_none());
+        let r = d.unlock(SecretValue::new("synthetic-password"), None).await;
+        assert!(matches!(r, Response::Ok), "{r:?}");
+        assert!(d.current().is_some());
+        // An empty key counts as absent. A wrong password still fails.
+        d.lock_vault(false);
+        let r = d
+            .unlock(SecretValue::new("wrong"), Some(SecretValue::new(" ")))
+            .await;
+        assert_eq!(code(&r), "unlock_failed");
+    }
+
+    #[tokio::test]
+    async fn unlock_without_key_and_without_stored_key_needs_the_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = quick_daemon(dir.path()).await;
+        d.lock_vault(true);
+        assert!(stored_sk(&d).is_none());
+        let r = d.unlock(SecretValue::new("synthetic-password"), None).await;
+        assert_eq!(code(&r), "secret_key_needed");
+        let Response::Status(s) = d.status() else {
+            panic!("no status");
+        };
+        assert!(!s.secret_key_stored);
+    }
+
+    #[tokio::test]
+    async fn lock_forget_removes_the_stored_secret_key_but_plain_lock_keeps_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = quick_daemon(dir.path()).await;
+        assert!(matches!(d.lock_vault(false), Response::Ok));
+        assert!(stored_sk(&d).is_some(), "plain lock keeps the key");
+        assert!(matches!(d.lock_vault(true), Response::Ok));
+        assert!(stored_sk(&d).is_none(), "forget removes the key");
     }
 
     fn code(r: &Response) -> &str {

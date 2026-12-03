@@ -4,12 +4,11 @@ import { mcpSetupConnect, mcpSetupList, mcpSetupRemove } from "./api.js";
 import { S, btn, cta, errText, eyebrow, simpleBar, toast } from "./view.js";
 import type { AiClient } from "./types.js";
 
-const DIM = "opacity:.5";
 
 function row(c: AiClient, ...right: (Node | string)[]): HTMLElement {
   return h(
     "div",
-    { class: "row set", style: c.installed ? null : DIM },
+    { class: c.installed ? "row set" : "row set muted" },
     h("span", { class: "grow" }, h("span", { class: "a" }, c.name), h("span", { class: "b" }, c.installed ? c.config : "not found")),
     ...right,
   );
@@ -34,11 +33,14 @@ export async function connect(root: HTMLElement): Promise<void> {
     S.go("tokens");
   };
   const picks = new Map<string, HTMLInputElement>();
+  // The first-run rows use a plain status word. The Settings list keeps `row`.
+  const state = (word: string, cls = ""): HTMLElement => h("span", { class: `st ${cls}`.trim() }, h("span", { class: "d" }), word);
   const rows = clients.map((c) => {
-    if (!c.installed) return row(c, h("span", { class: "mono small steel" }, "NOT FOUND"));
-    const box = h("input", { type: "checkbox", class: "chk", checked: !c.connected, disabled: c.connected });
+    const name = h("span", { class: "grow" }, h("span", { class: "a" }, c.name), c.installed ? h("span", { class: "b" }, c.config) : null);
+    if (!c.installed) return h("div", { class: "row muted" }, name, state("Not found", "reminder"));
+    const box = h("input", { type: "checkbox", id: `pick-${c.id}`, checked: !c.connected, disabled: c.connected });
     picks.set(c.id, box);
-    return row(c, c.connected ? h("span", { class: "mono small steel" }, "CONNECTED") : box);
+    return h("div", { class: "row" }, name, c.connected ? state("Connected") : h("label", { class: "pick", for: box.id }, box, "Connect"));
   });
   const go = cta("Connect", async () => {
     const ids = [...picks].filter(([, b]) => b.checked && !b.disabled).map(([id]) => id);
@@ -61,18 +63,41 @@ export async function connect(root: HTMLElement): Promise<void> {
       h(
         "form",
         { onsubmit: (e: Event) => e.preventDefault() },
-        eyebrow("AI TOOLS"),
+        eyebrow("STEP 4 OF 4 · AI TOOLS"),
         h("h1", { class: "disp" }, "Connect your AI tools"),
-        h("p", { class: "lead" }, "Warden adds its MCP server to the tools you pick. Each tool gets its own pairing, so you can unpair one at any time. An agent never sees a secret value."),
-        h("div", { class: "bar" }),
+        h("p", { class: "lead" }, "Warden adds itself to the tools you pick. You can unpair a tool at any time. An AI tool never sees a secret value."),
         h("div", { class: "rows" }, ...(rows.length ? rows : [h("div", { class: "empty" }, "No AI tool found.")])),
-        h("div", { class: "btns" }, go, btn("Skip", finish)),
+        h("div", { class: "acts" }, go, btn("Skip", finish)),
       ),
     ),
   );
 }
 
-/** The list for Settings > MCP clients: connect or remove each tool. */
+/** Remove with an inline question. No browser dialog. */
+function removeControl(c: AiClient, reload: () => void): HTMLElement {
+  const wrap = h("span", { class: "inline-ask" });
+  const ask = () => {
+    replace(
+      wrap,
+      h("span", { class: "small", role: "alert" }, `Remove Warden from ${c.name} and unpair it?`),
+      h("button", { class: "link danger", type: "button", onclick: async () => {
+        try {
+          await mcpSetupRemove(c.id);
+          reload();
+        } catch (e) {
+          toast("bad", "NOT REMOVED", errText(e));
+          idle();
+        }
+      } }, "Yes, remove"),
+      h("button", { class: "link", type: "button", onclick: () => idle() }, "Cancel"),
+    );
+  };
+  const idle = () => replace(wrap, h("button", { class: "link danger", type: "button", onclick: ask }, "Remove"));
+  idle();
+  return wrap;
+}
+
+/** The list for Settings > AI tools: connect or remove each tool. */
 export async function aiToolsList(reload: () => void): Promise<HTMLElement> {
   const clients = await mcpSetupList().catch(() => [] as AiClient[]);
   const names = new Map(clients.map((c) => [c.id, c.name]));
@@ -85,15 +110,7 @@ export async function aiToolsList(reload: () => void): Promise<HTMLElement> {
         return row(
           c,
           h("span", { class: "mono small" }, "CONNECTED"),
-          h("button", { class: "link danger", type: "button", onclick: async () => {
-            if (!window.confirm(`Remove Warden from ${c.name} and unpair it?`)) return;
-            try {
-              await mcpSetupRemove(c.id);
-              reload();
-            } catch (e) {
-              toast("bad", "NOT REMOVED", errText(e));
-            }
-          } }, "Remove"),
+          removeControl(c, reload),
         );
       }
       return row(c, btn("Connect", async () => {

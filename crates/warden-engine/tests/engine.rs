@@ -342,6 +342,7 @@ impl Env {
             mcp: McpPolicy::default(),
             rotator_device: device,
             tags: vec![],
+            sink_status: Vec::new(),
         };
         self.vault
             .lock()
@@ -469,6 +470,13 @@ async fn sink_failure_is_per_sink_and_retries_forward() {
     assert!(!r.complete);
     assert!(r.sinks[0].ok && !r.sinks[1].ok);
     assert_eq!(r.sinks[1].error.as_deref(), Some("sink error: disk full"));
+    // The item records the result per place: sink 0 written, sink 1 failed.
+    let st = e.vault_item(id).sink_status;
+    assert_eq!(st.len(), 2);
+    assert_eq!(st[0].last_written_at, Some(t0()));
+    assert!(st[0].last_error.is_none());
+    assert!(st[1].last_written_at.is_none());
+    assert_eq!(st[1].last_error.as_deref(), Some("sink error: disk full"));
     // Vault holds the newest valid value; the old one is dead and never restored.
     assert_eq!(e.vault_value(id), "tok-1");
     assert!(e.fake.is_valid("tok-1") && !e.fake.is_valid("adm-a"));
@@ -495,6 +503,29 @@ async fn sink_failure_is_per_sink_and_retries_forward() {
     assert_eq!(eng.status(&id), ItemStatus::Idle);
     assert_eq!(e.journal_files(), 0);
     assert_eq!(e.fake.calls(), calls, "no second provider rotation");
+    // The retry cleared the error and set the time of sink 1. Sink 0 got a new time too.
+    let st = e.vault_item(id).sink_status;
+    assert_eq!(st[0].last_written_at, Some(t0() + CDuration::seconds(61)));
+    assert_eq!(st[1].last_written_at, Some(t0() + CDuration::seconds(61)));
+    assert!(st.iter().all(|x| x.last_error.is_none()));
+}
+
+#[tokio::test]
+async fn rotation_success_records_each_place() {
+    let e = Env::new();
+    let id = e.admin("a", true, 2, policy(0));
+    assert!(
+        e.vault_item(id).sink_status.is_empty(),
+        "no result before a rotation"
+    );
+    let r = e.engine().rotate(id).await.unwrap();
+    assert!(r.complete);
+    let st = e.vault_item(id).sink_status;
+    assert_eq!(st.len(), 2);
+    for x in &st {
+        assert_eq!(x.last_written_at, Some(t0()));
+        assert!(x.last_error.is_none());
+    }
 }
 
 // ---------- fault injection ----------

@@ -15,7 +15,7 @@ pub mod sink;
 pub use clock::{Clock, FixedClock, SystemClock};
 pub use error::{Result, WardenError};
 pub use ids::{DeviceId, InboxId, ItemId, VaultId};
-pub use item::{Item, ItemKind, ProviderKind, ProviderRef};
+pub use item::{Item, ItemKind, ProviderKind, ProviderRef, SinkStatus};
 pub use mcp::McpPolicy;
 pub use naming::{ClientToken, provider_token_name};
 pub use policy::{RotationPolicy, Settings, next_rotation};

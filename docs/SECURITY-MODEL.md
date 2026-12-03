@@ -33,7 +33,9 @@ The trade-off:
 - On the machine where the cache is on, they do not protect against a process that can read your keychain as your user. That process can open the vault without the password.
 - With the cache off (`awd settings set keychain-cache off`), the daemon does not hold the key between sessions. Rotations wait until you run `awd unlock`. You get a notification.
 - On a headless Linux host without a keychain, you can opt in to a key file with mode 0600. On Windows the file inherits the ACL of its folder. Use it only on a host that you control.
-- The cache holds the vault key, not the password or the Secret Key.
+- The cache holds the vault key, not the password.
+- The Secret Key is in the OS keychain too (entry `<vault id>-secret-key`), so the password alone unlocks on a known device. It is stored even when the vault-key cache is off. `awd lock --forget` removes both entries.
+- So on a known device, the password alone protects the vault against a person who can read the keychain. The Secret Key still protects the synced copy and backups against a password guess.
 
 Hardware-backed storage (TPM, Secure Enclave) is not in v1.
 

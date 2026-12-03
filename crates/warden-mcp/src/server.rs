@@ -531,6 +531,7 @@ mod tests {
                 },
                 rotator_device: DeviceId::new(),
                 tags: vec![],
+                sink_status: Vec::new(),
             }
         }
     }

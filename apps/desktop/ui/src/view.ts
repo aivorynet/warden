@@ -1,7 +1,8 @@
 /** Shared state and building blocks for the screens. */
-import { append, h, svg, type Child } from "./dom.js";
+import { append, h, replace, svg, type Child } from "./dom.js";
 import type { AppState, Coffee, Kit, StampName, Summary } from "./types.js";
 import { DAY } from "./types.js";
+import { lockVault } from "./api.js";
 
 export const S = {
   app: null as AppState | null,
@@ -31,25 +32,105 @@ export function lockup(): HTMLElement {
 
 export type NavKey = "tokens" | "inbox" | "audit" | "settings";
 
-export function topbar(active: NavKey | null): HTMLElement {
+const ic = (d: string, extra = ""): string => `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#111213" stroke-width="1.4" aria-hidden="true">${d}${extra}</svg>`;
+const NAV_ICON: Record<NavKey | "lock", string> = {
+  tokens: ic('<circle cx="5" cy="8" r="2.8"/><path d="M7.8 8 H14 M11.5 8 V11 M14 8 V10.5"/>'),
+  inbox: ic('<path d="M2 9 L4 3.5 H12 L14 9 V12.5 H2 Z M2 9 H5.5 L6.5 10.8 H9.5 L10.5 9 H14"/>'),
+  audit: ic('<path d="M3 4 H13 M3 8 H13 M3 12 H9.5"/>'),
+  settings: ic('<path d="M2 5 H14 M2 11 H14"/><circle cx="6" cy="5" r="1.9" fill="#DCDDDD"/><circle cx="10.5" cy="11" r="1.9" fill="#DCDDDD"/>'),
+  lock: ic('<rect x="3.5" y="7" width="9" height="6.5"/><path d="M5.5 7 V5.2 a2.5 2.5 0 0 1 5 0 V7"/>'),
+};
+const SEARCH_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#54575B" stroke-width="1.4" aria-hidden="true"><circle cx="7" cy="7" r="4"/><path d="M10 10 L13.5 13.5"/></svg>';
+const PLUS_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#F2F2F1" stroke-width="1.8" aria-hidden="true"><path d="M8 3 V13 M3 8 H13"/></svg>';
+const DOTS_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.1" fill="#111213"/><circle cx="8" cy="8" r="1.1" fill="#111213"/><circle cx="12.5" cy="8" r="1.1" fill="#111213"/></svg>';
+
+/** The left sidebar: logo, the four screens, the device and the lock. */
+export function sidebar(active: NavKey | null): HTMLElement {
   const link = (key: NavKey, label: string, extra?: Child) =>
-    h("a", { href: `#${key}`, class: active === key ? "on" : "" }, label, extra);
-  const device = S.app?.status ? S.app.status.device_id.slice(-8).toUpperCase() : "";
-  const state = S.app?.status?.locked ? "LOCKED" : "UNLOCKED";
+    h("a", { href: `#${key}`, class: `nv${active === key ? " on" : ""}`, "aria-current": active === key ? "page" : null }, svg(NAV_ICON[key]), h("span", {}, label), extra);
+  const locked = !!S.app?.status?.locked;
+  const device = S.app?.computer_name ?? (S.app?.status ? S.app.status.device_id.slice(-8).toUpperCase() : "");
   return h(
-    "header",
-    { class: "topbar" },
-    lockup(),
-    h(
-      "nav",
-      { class: "nav", "aria-label": "Main" },
-      link("tokens", "TOKENS"),
-      link("inbox", "INBOX", S.inbox > 0 ? h("span", { class: "badge" }, S.inbox) : null),
-      link("audit", "AUDIT"),
-      link("settings", "SETTINGS"),
-    ),
-    h("span", { class: "meta-top" }, `${state}${device ? " · " + device : ""}`),
+    "nav",
+    { class: "sb", "aria-label": "Main" },
+    h("div", { class: "brand" }, svg(LOGO.replace('width="64" height="22"', 'width="35" height="12"')), h("span", { class: "rule" }), h("span", { class: "word" }, "WARDEN")),
+    link("tokens", "Tokens"),
+    link("inbox", "Inbox", S.inbox > 0 ? h("span", { class: "badge" }, S.inbox) : null),
+    link("audit", "Audit"),
+    link("settings", "Settings"),
+    h("span", { class: "grow" }),
+    h("div", { class: "me" }, h("span", { class: "dev" }, device.toUpperCase()), h("span", { class: `st ${locked ? "reminder" : "healthy"}` }, h("span", { class: "d" }), locked ? "Locked" : "Unlocked")),
+    h("div", { class: "hr" }),
+    locked
+      ? null
+      : h("button", { class: "nv", type: "button", onclick: async () => {
+          try {
+            await lockVault();
+            await S.refresh();
+            S.go("unlock");
+          } catch (e) {
+            toast("bad", "NOT LOCKED", errText(e));
+          }
+        } }, svg(NAV_ICON.lock), h("span", {}, "Lock")),
   );
+}
+
+/** Draw the app shell: sidebar, list pane (292 px) and detail pane. A null list gives one wide pane. */
+export function frame(root: HTMLElement, active: NavKey, list: Node | null, ...detail: Child[]): void {
+  replace(
+    root,
+    sidebar(active),
+    list,
+    h("main", { class: `dp${list ? "" : " wide"}`, "aria-label": "Detail" }, ...detail),
+  );
+}
+
+/** The search field with the Ctrl+K hint, and an optional add button. */
+export function listHead(placeholder: string, value: string, oninput: (v: string) => void, add?: { label: string; go: () => void }): HTMLElement {
+  const q = h("input", { id: "q", type: "text", placeholder, value, spellcheck: false, autocomplete: "off", "aria-label": placeholder, oninput: () => oninput(q.value) });
+  return h(
+    "div",
+    { class: "lh" },
+    h("label", { class: "search" }, svg(SEARCH_ICON), q, h("span", { class: "kbd" }, "Ctrl+K")),
+    add ? h("button", { class: "add", type: "button", "aria-label": add.label, title: add.label, onclick: add.go }, svg(PLUS_ICON)) : null,
+  );
+}
+
+/** A list pane with a count line and a list. */
+export function listPane(label: string, head: Node | null, count: Child[], body: Node): HTMLElement {
+  return h("section", { class: "lp", "aria-label": label }, head, h("div", { class: "cnt-line" }, ...count), body);
+}
+
+/** One section header of the detail pane: label left, small text right. */
+export function sec(title: string, right: Child = ""): HTMLElement {
+  return h("div", { class: "sec" }, h("span", {}, title), h("span", { class: "r" }, right));
+}
+
+/** The status: an 8 px dot and a plain word, no box. */
+export function stat(name: StampName): HTMLElement {
+  const word = name === "REMINDER" ? "Manual" : name.charAt(0) + name.slice(1).toLowerCase();
+  return h("span", { class: `st ${name.toLowerCase()}` }, h("span", { class: "d" }), word);
+}
+
+/** The "..." button and its menu. The menu stays open while it is open (data-keep-open). */
+export function moreMenu(...items: Child[]): HTMLElement {
+  const menu = h("div", { class: "menu", hidden: true }, ...items);
+  const b = h("button", { class: "ibtn", type: "button", "aria-label": "More actions", "aria-expanded": "false", onclick: () => {
+    menu.hidden = !menu.hidden;
+    b.setAttribute("aria-expanded", String(!menu.hidden));
+    if (menu.hidden) menu.removeAttribute("data-keep-open"); else menu.setAttribute("data-keep-open", "");
+  } }, svg(DOTS_ICON));
+  return h("span", { class: "more" }, b, menu);
+}
+
+/** A switch with a label. The label is the click target. */
+export function switchLine(label: string, on: boolean, change: (v: boolean) => void, sub?: string | null): HTMLElement {
+  const b = h("button", { class: "sw", type: "button", role: "switch", "aria-checked": String(on), onclick: () => {
+    const v = b.getAttribute("aria-checked") !== "true";
+    b.setAttribute("aria-checked", String(v));
+    change(v);
+  } }, h("span", { class: "kn" }));
+  return h("label", { class: "line" }, h("span", { class: "tx" }, label, sub ? h("span", { class: "sub" }, sub) : null), b);
 }
 
 export function simpleBar(right: Child): HTMLElement {
@@ -70,10 +151,6 @@ export function btn(label: string, onclick: (e: Event) => void, cls = ""): HTMLB
   return h("button", { class: `btn ${cls}`.trim(), type: "button", onclick }, label);
 }
 
-export function stamp(name: StampName, small = false, extra = ""): HTMLElement {
-  return h("span", { class: `stamp ${name.toLowerCase()}${small ? " sm" : ""} ${extra}`.trim() }, name);
-}
-
 export function field(label: string, input: HTMLElement, cls = ""): HTMLLabelElement {
   return h("label", { class: `field ${cls}`.trim() }, label, input);
 }
@@ -85,9 +162,34 @@ export function eyebrow(...kids: Child[]): HTMLElement {
 export function toast(kind: "ok" | "bad", title: string, message: string): void {
   const box = document.getElementById("notices");
   if (!box) return;
-  const el = h("div", { class: `note${kind === "bad" ? " bad" : ""}`, role: kind === "bad" ? "alert" : "status" }, h("span", { class: "st" }), h("div", { class: "bd" }, h("span", { class: "k" }, title), h("span", { class: "m" }, message)));
+  const el: HTMLElement = h(
+    "div",
+    { class: `note${kind === "bad" ? " bad" : ""}`, role: kind === "bad" ? "alert" : "status" },
+    h("span", { class: "st" }),
+    h("div", { class: "bd" }, h("span", { class: "k" }, title), h("span", { class: "m" }, message)),
+    // An error stays until the user closes it. A success message leaves by itself.
+    kind === "bad" ? h("button", { class: "x", type: "button", "aria-label": "Close message", onclick: () => el.remove() }, "×") : null,
+  );
   append(box, [el]);
-  setTimeout(() => el.remove(), 6000);
+  if (kind === "ok") setTimeout(() => el.remove(), 6000);
+}
+
+/** The error state of a screen: the plain cause and a button that loads the screen again. */
+export function errorScreen(root: HTMLElement, message: string, retry: () => void): void {
+  root.className = "app poster";
+  replace(
+    root,
+    simpleBar(null),
+    h(
+      "div",
+      { class: "center" },
+      eyebrow("NOT LOADED"),
+      h("h1", { class: "disp", tabindex: -1 }, "This screen did not load"),
+      h("p", { class: "lead" }, message || "Something went wrong."),
+      h("div", { class: "bar" }),
+      btn("Try again", retry, "solid"),
+    ),
+  );
 }
 
 export function errText(e: unknown): string {

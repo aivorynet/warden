@@ -57,6 +57,14 @@ impl<'de> Deserialize<'de> for SecretValue {
 pub mod expose {
     use super::*;
 
+    /// Serialize an optional secret value as a plain string or null.
+    pub fn serialize_opt<S: Serializer>(v: &Option<SecretValue>, s: S) -> Result<S::Ok, S::Error> {
+        match v {
+            Some(v) => s.serialize_str(v.expose()),
+            None => s.serialize_none(),
+        }
+    }
+
     /// Serialize the secret value as a plain string.
     pub fn serialize<S: Serializer>(v: &SecretValue, s: S) -> Result<S::Ok, S::Error> {
         s.serialize_str(v.expose())

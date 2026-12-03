@@ -1,9 +1,10 @@
 import { appState, isTauri, listen, call, runDaemon } from "./api.js";
-import { S, errText, toast } from "./view.js";
+import { S, errText, errorScreen } from "./view.js";
 import * as start from "./screens_start.js";
 import * as tok from "./screens_tokens.js";
 import * as setup from "./screens_setup.js";
 import { connect } from "./screens_connect.js";
+import { tray } from "./screens_tray.js";
 import type { Kit } from "./types.js";
 
 const root = document.getElementById("app") as HTMLElement;
@@ -46,8 +47,41 @@ function gate(r: string): string | null {
 }
 
 let seq = 0;
+let lastRoute = "";
+
+/** True when a form is open, has focus or holds typed text. A timer must not redraw then. */
+function formBusy(): boolean {
+  if (document.querySelector("[data-keep-open], [data-dirty]")) return true;
+  const a = document.activeElement;
+  return !!a && root.contains(a) && ["INPUT", "TEXTAREA", "SELECT"].includes(a.tagName);
+}
+
 let autoStarted = false;
+/** The first-run screens keep the poster style. All other screens use the compact shell. */
+const POSTER = new Set(["pledge", "init", "kit", "unlock", "connect", "down"]);
+/** Tokens and its detail are one screen: a click on a row does not move the focus. */
+const section = (r: string): string => (r.startsWith("detail") ? "tokens" : r === "" ? "tokens" : r.split("/")[0] ?? "");
+
+/** Draw the screen. After a change of screen, focus goes to the headline. */
 async function render(): Promise<void> {
+  const had = document.activeElement?.closest(".rl") !== null && document.activeElement !== document.body;
+  await draw();
+  const r = route();
+  if (section(r) !== section(lastRoute) || lastRoute === "") {
+    lastRoute = r;
+    const hd = root.querySelector("h1");
+    if (hd) {
+      hd.setAttribute("tabindex", "-1");
+      hd.focus({ preventScroll: true });
+    }
+  } else {
+    lastRoute = r;
+    // The list redraws on a click. Keep the focus on the selected row for a keyboard user.
+    if (had) root.querySelector<HTMLElement>(".rl [aria-current]")?.focus({ preventScroll: true });
+  }
+}
+
+async function draw(): Promise<void> {
   const mine = ++seq;
   let r = route() || "tokens";
   try {
@@ -68,6 +102,7 @@ async function render(): Promise<void> {
     }
     if (mine !== seq) return;
     const [name, arg] = r.split("/") as [string, string | undefined];
+    root.className = POSTER.has(name) ? "app poster" : "app shell";
     switch (name) {
       case "pledge": return start.pledge(root);
       case "unlock": return start.unlock(root, isTauri ? undefined : SAMPLE_KIT);
@@ -75,31 +110,45 @@ async function render(): Promise<void> {
       case "kit": if (!isTauri && !S.kit) S.kit = SAMPLE_KIT; return start.kit(root);
       case "connect": return await connect(root);
       case "down": return start.down(root);
-      case "detail": {
-        let id = arg;
-        if (!id && !isTauri) id = ((await call({ type: "list_items" })) as { items: { id: string }[] }).items[1]?.id;
-        return await tok.detail(root, id ?? "");
-      }
+      case "detail": return await tok.tokens(root, arg);
       case "wizard": return await setup.wizard(root, Number(arg ?? 1) || 1);
-      case "settings": return await setup.settings(root);
-      case "inbox": return await tok.inbox(root);
+      case "settings": return await setup.settings(root, arg);
+      case "inbox": return await tok.inbox(root, arg);
       case "audit": return await tok.auditScreen(root);
       default: return await tok.tokens(root);
     }
   } catch (e) {
-    if (mine === seq) toast("bad", "ERROR", errText(e));
+    if (mine === seq) errorScreen(root, errText(e), () => void render());
   }
 }
 
 window.addEventListener("hashchange", () => void render());
+// Ctrl+K puts the focus on the search field of the list pane.
+window.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+    const q = document.getElementById("q");
+    if (q) {
+      e.preventDefault();
+      q.focus();
+    }
+  }
+});
 
 async function boot(): Promise<void> {
+  // The tray popup window draws only the popup, without the app shell.
+  if (location.hash === "#tray") return void (await tray(root));
   await S.refresh().catch(() => undefined);
   if (isTauri) {
     await listen("navigate", (to: string) => S.go(to));
-    await listen("state-changed", () => void S.refresh().then(render));
+    // A lock or a stopped service always redraws. Other changes wait while the user types.
+    const gateKey = (): string => `${S.app?.daemon_up}|${S.app?.status?.locked}`;
+    const refresh = (): void => {
+      const before = gateKey();
+      void S.refresh().then(() => { if (gateKey() !== before || !formBusy()) return render(); });
+    };
+    await listen("state-changed", refresh);
     setInterval(() => {
-      if (["", "tokens", "inbox"].includes(route())) void S.refresh().then(render);
+      if (["tokens", "detail", "inbox"].includes(route().split("/")[0] ?? "")) refresh();
     }, 20000);
   }
   await render();

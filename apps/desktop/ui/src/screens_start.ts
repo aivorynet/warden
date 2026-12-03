@@ -1,13 +1,12 @@
 /** First-run and gate screens: pledge, unlock, create vault, Emergency Kit, daemon down. */
 import { h, replace } from "./dom.js";
-import { call, initVault, openUrl, quickUnlock, quickUnlockInfo, signPledge, startService } from "./api.js";
-import { S, cta, btn, errText, field, mug, simpleBar, toast, eyebrow, lockup } from "./view.js";
+import { ApiError, call, initVault, openUrl, quickUnlock, quickUnlockInfo, signPledge, startService } from "./api.js";
+import { S, cta, btn, errText, field, mug, simpleBar, toast, eyebrow } from "./view.js";
 import { buyCoffee } from "./coffee.js";
 import type { Kit } from "./types.js";
 
 const SOURCE = "https://github.com/aivorynet/warden";
-const PLEDGE_TEXT =
-  "I promise: if Warden saves me from one expired token, Paul gets his coffee. A promise is a promise, even on the internet.";
+const PLEDGE_TEXT = "Deal: if Warden saves me from one expired token, Paul gets a coffee.";
 
 export function pledge(root: HTMLElement): void {
   const info = S.coffee;
@@ -30,12 +29,15 @@ export function pledge(root: HTMLElement): void {
         err.textContent = errText(e);
       }
     },
-    { disabled: true, large: true },
+    { disabled: true },
   );
+  const hint = h("p", { class: "hint", id: "pledge-hint" }, "The button stays off until you tick the box on the ticket.");
   const box = h("input", {
     type: "checkbox",
+    "aria-describedby": "pledge-hint",
     onchange: () => {
       go.disabled = !box.checked;
+      hint.hidden = box.checked;
       const d = new Date();
       const p = (n: number) => String(n).padStart(2, "0");
       signed.textContent = box.checked ? `you · ${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}` : "";
@@ -43,69 +45,101 @@ export function pledge(root: HTMLElement): void {
   });
   replace(
     root,
-    simpleBar(h("span", { class: "meta-top" }, "BEFORE WE TAKE THE KEYS")),
+    simpleBar(null),
     h(
       "div",
       { class: "pledge" },
       h(
         "main",
         {},
+        S.app?.vault_exists ? null : eyebrow("STEP 1 OF 4"),
         h("h1", { class: "disp" }, "Free to rotate."),
         h("span", { class: "tag" }, "ONE COFFEE A YEAR."),
-        h("p", {}, "Hi, Paul here. I built Warden because expired tokens kept breaking my deploys at the worst time. So go ahead and use it. Free and open source. Every feature, no trial, no locked buttons."),
-        h("p", {}, "The catch: you promise me a coffee once a year, when Warden saves you from your first expired token. Pay what you want. I will remind you after your first rotation and then once a week. Politely."),
-        h("p", {}, "If Warden never saves you a minute, you owe me nothing."),
-        h("div", { class: "foot" }, go, btn("Buy a coffee", () => void buyCoffee()), h("a", { href: SOURCE, onclick: (e: Event) => { e.preventDefault(); void openUrl(SOURCE); } }, "Read the source first")),
+        h("p", {}, "Warden is free and open source. Every feature, no trial."),
+        h("p", {}, "The deal: you buy Paul one coffee a year, after Warden saves you from an expired token. You pay what you want."),
+        h("p", { class: "hint" }, "Warden cannot see a payment. It trusts you, and it never stops a rotation."),
+        h("div", { class: "acts" }, go, btn("Buy a coffee", () => void buyCoffee()), h("a", { href: SOURCE, onclick: (e: Event) => { e.preventDefault(); void openUrl(SOURCE); } }, "Read the source first")),
+        hint,
         err,
       ),
+      // The rows use "tk", not "tr": the tray style sheet owns the class "tr".
       h(
         "aside",
-        {},
+        { class: "ticket", "aria-label": "Key ticket" },
         h("div", { class: "stripe", "aria-hidden": "true" }),
-        h(
-          "div",
-          { class: "ticket" },
-          h("div", { class: "hd" }, h("b", {}, "KEY TICKET"), h("span", {}, `NO. ${info?.ticket || "AIVW-2026-0000"}`)),
-          h("div", { class: "tr" }, h("span", {}, "DEVICE"), h("b", {}, device)),
-          h("div", { class: "tr" }, h("span", {}, "GUARDS"), h("span", { class: "sans" }, "admin tokens, API keys, .env files")),
-          h("div", { class: "tr" }, h("span", {}, "CHARGE NOW"), h("span", { class: "zero" }, "0.00")),
-          h("div", { class: "perf", "aria-hidden": "true" }),
-          h("div", { class: "cp" }, h("span", {}, "COFFEE COUPON · ONCE A YEAR"), mug()),
-          h("label", {}, box, h("span", {}, PLEDGE_TEXT)),
-          h("span", { class: "price" }, "PAY WHAT YOU WANT · €5 SUGGESTED"),
-          h("div", { class: "sign" }, h("span", {}, "SIGNED"), signed),
-        ),
-        h("p", {}, "No account, no trial. Warden cannot see a payment, so it trusts you, and it never stops a rotation. Open source under the MIT licence."),
+        h("div", { class: "hd" }, h("b", {}, "KEY TICKET"), h("span", {}, `NO. ${info?.ticket || "AIVW-2026-0000"}`)),
+        h("div", { class: "tk" }, h("span", {}, "DEVICE"), h("b", {}, device)),
+        h("div", { class: "tk" }, h("span", {}, "GUARDS"), h("span", { class: "sans" }, "tokens, API keys, .env files")),
+        h("div", { class: "tk" }, h("span", {}, "CHARGE NOW"), h("span", { class: "zero" }, "0.00")),
+        h("div", { class: "perf", "aria-hidden": "true" }),
+        h("div", { class: "cp" }, h("span", {}, "COFFEE COUPON · ONCE A YEAR"), mug()),
+        h("label", {}, box, h("span", {}, PLEDGE_TEXT)),
+        h("span", { class: "price" }, "PAY WHAT YOU WANT · €5 SUGGESTED"),
+        h("div", { class: "sign" }, h("span", {}, "SIGNED"), signed),
       ),
     ),
   );
 }
 
-export function kitCard(kit: Kit, done?: () => void): HTMLElement {
+/** The last 5 letters and digits of a Secret Key, without dashes, spaces or case. Zero and one
+ * look-alikes count as 0 and 1, as in the unlock parser (the key has no O, I, L or U). */
+const keyTail = (k: string): string =>
+  k
+    .toUpperCase()
+    .replace(/[OØø∅Θ]/g, "0")
+    .replace(/[IL|]/g, "1")
+    .replace(/[^A-Z0-9]/g, "")
+    .slice(-5);
+
+/** The Emergency Kit as a page to print: Secret Key, a blank line for the password, vault id. */
+export function kitCard(kit: Kit): HTMLElement {
   return h(
     "aside",
     { class: "kit", "aria-label": "Emergency Kit" },
-    h("div", { class: "hd" }, h("h2", {}, "Emergency Kit"), h("span", { class: "mono steel small" }, "FIRST RUN")),
-    h("p", { class: "lead small" }, "Print this page or keep it offline. Without it a lost password means a lost vault."),
+    h("div", { class: "hd" }, h("h2", {}, "Emergency Kit"), h("span", { class: "mono steel" }, "KEEP OFFLINE")),
     h("div", { class: "sk" }, h("span", { class: "k" }, "SECRET KEY"), h("span", { class: "v" }, kit.secret_key), h("span", { class: "hint" }, "0 is the digit zero. The key has no letters O, I, L or U.")),
     h("div", { class: "f" }, h("span", { class: "k" }, "MASTER PASSWORD"), h("span", { class: "blank" })),
     h("div", { class: "f" }, h("span", { class: "k" }, "VAULT ID"), h("span", { class: "v" }, kit.vault)),
-    h("div", { class: "btns" }, btn("Save as PDF", () => window.print(), "solid"), btn("I stored it", () => done?.())),
   );
+}
+
+/** "I stored it" removes the only copy of the Secret Key. It needs proof: the last 5 characters. */
+function kitProof(kit: Kit, done: () => void): HTMLElement[] {
+  const want = keyTail(kit.secret_key);
+  const stored = cta("I stored it", () => done(), { disabled: true });
+  const proofErr = h("p", { class: "err", role: "status" });
+  const proof = h("input", {
+    class: "mono", id: "kit-proof", spellcheck: false, autocomplete: "off", maxLength: 12, placeholder: "last 5 characters",
+    oninput: () => {
+      const got = keyTail(proof.value);
+      stored.disabled = got !== want || want.length < 5;
+      proofErr.textContent = got.length >= 5 && got !== want ? "These are not the last 5 characters. Look at the end of the key." : "";
+    },
+  });
+  return [h("label", { class: "field", for: "kit-proof" }, "LAST 5 CHARACTERS OF THE SECRET KEY", proof), proofErr, stored];
 }
 
 function unlockForm(): HTMLElement {
   const pw = h("input", { type: "password", autocomplete: "current-password", required: true });
-  const sk = h("input", { class: "mono", spellcheck: false, autocomplete: "off", required: true });
+  const sk = h("input", { class: "mono", spellcheck: false, autocomplete: "off" });
+  // On a known device the password alone opens the vault: the Secret Key is in the OS keychain.
+  const known = !!S.app?.status?.secret_key_stored;
+  const skField = field("SECRET KEY", sk);
+  skField.hidden = known;
+  const useKey = known
+    ? h("button", { type: "button", class: "link", onclick: () => { skField.hidden = false; sk.focus(); useKey?.remove(); } }, "Use my Secret Key")
+    : null;
   const stay = h("input", { type: "checkbox", checked: true });
   const err = h("div", { class: "err", role: "alert" });
   // The quick unlock button shows only when the setting is on and the OS check exists.
-  const quickBox = h("div", {});
+  const quickBox = h("div", { class: "acts" });
+  quickBox.hidden = true;
   void (async () => {
     try {
       const [cur, info] = await Promise.all([call({ type: "get_settings" }), quickUnlockInfo()]);
       if (!cur["quick_unlock"] || !info.available) return;
       const label = info.label === "Windows Hello" || info.label === "Touch ID" ? info.label : "system login";
+      quickBox.hidden = false;
       quickBox.append(
         cta(`Unlock with ${label}`, async () => {
           err.textContent = "";
@@ -127,7 +161,8 @@ function unlockForm(): HTMLElement {
         e.preventDefault();
         err.textContent = "";
         try {
-          await call({ type: "unlock", password: pw.value, secret_key: sk.value.trim() });
+          const key = sk.value.trim();
+          await call(key ? { type: "unlock", password: pw.value, secret_key: key } : { type: "unlock", password: pw.value });
           pw.value = "";
           sk.value = "";
           const cur = await call({ type: "get_settings" });
@@ -135,18 +170,28 @@ function unlockForm(): HTMLElement {
           await S.refresh();
           S.go("tokens");
         } catch (ex) {
+          if (ex instanceof ApiError && ex.code === "secret_key_needed") {
+            skField.hidden = false;
+            useKey?.remove();
+            sk.required = true;
+            sk.focus();
+            err.textContent = "This device does not know your Secret Key yet. Type it once from your Emergency Kit.";
+            return;
+          }
           err.textContent = errText(ex);
         }
       },
     },
     eyebrow("VAULT · THIS DEVICE"),
-    h("h1", { class: "disp" }, "Unlock"),
-    h("p", { class: "lead" }, "Your password and your Secret Key open the vault. Nobody else has them, Aivory too."),
-    h("div", { class: "bar" }),
+    h("h1", { class: "disp" }, "Unlock the vault"),
+    h("p", { class: "lead" }, known
+      ? "Type your password to open the vault."
+      : "Type your password and your Secret Key. After this unlock, this device needs only your password."),
     quickBox,
-    field("MASTER PASSWORD", pw, "lg"),
-    field("SECRET KEY", sk, "lg"),
-    h("label", { class: "check" }, stay, "Stay unlocked for background rotation"),
+    field("MASTER PASSWORD", pw),
+    skField,
+    useKey,
+    h("label", { class: "check" }, stay, "Stay unlocked for the background service"),
     cta("Unlock", () => {}, { type: "submit" }),
     err,
   );
@@ -180,7 +225,7 @@ export function init(root: HTMLElement): void {
             try {
               S.kit = await initVault(pw.value, device.value);
               pw.value = again.value = "";
-              // Start background rotation now, so the user never sees "Warden sleeps" after setup.
+              // Start the background service now, so the user never sees the "does not run" screen after setup.
               // Settings > App turns it off.
               S.service = startService().catch(() => {});
               await S.refresh();
@@ -191,13 +236,12 @@ export function init(root: HTMLElement): void {
             }
           },
         },
-        eyebrow("NEW VAULT · THIS DEVICE"),
+        eyebrow("STEP 2 OF 4 · NEW VAULT"),
         h("h1", { class: "disp" }, "Create your vault"),
-        h("p", { class: "lead" }, "Choose a master password. Warden makes a Secret Key and shows it once, in the Emergency Kit."),
-        h("div", { class: "bar" }),
-        field("DEVICE NAME", device, "lg"),
-        field("MASTER PASSWORD", pw, "lg"),
-        field("REPEAT PASSWORD", again, "lg"),
+        h("p", { class: "lead" }, "Choose a master password. Warden makes a Secret Key and shows it one time, in the Emergency Kit."),
+        field("DEVICE NAME", device),
+        field("MASTER PASSWORD", pw),
+        field("REPEAT PASSWORD", again),
         submit,
         err,
       ),
@@ -214,43 +258,64 @@ export function kit(root: HTMLElement): void {
     h(
       "div",
       { class: "pair" },
-      h("form", { onsubmit: (e: Event) => e.preventDefault() }, eyebrow("VAULT CREATED"), h("h1", { class: "disp" }, "Keep your key"), h("p", { class: "lead" }, "The vault is ready and unlocked. Store the Secret Key now. Warden cannot show it again."), h("div", { class: "bar" })),
-      kitCard(k, () => {
-        S.kit = null;
-        S.go("connect");
-      }),
+      h(
+        "form",
+        { onsubmit: (e: Event) => e.preventDefault() },
+        eyebrow("STEP 3 OF 4 · VAULT CREATED"),
+        h("h1", { class: "disp" }, "Store your Secret Key"),
+        h("p", { class: "lead" }, "The vault is ready. Print the Emergency Kit or write the key down. Warden cannot show the key again."),
+        h("p", { class: "hint" }, "Without the kit, a lost password means a lost vault."),
+        btn("Save as PDF", () => window.print(), "solid"),
+        ...kitProof(k, () => {
+          S.kit = null;
+          S.go("connect");
+        }),
+      ),
+      kitCard(k),
     ),
   );
 }
 
 export function down(root: HTMLElement): void {
   const err = h("div", { class: "err", role: "alert" }, S.app?.error ?? "");
-  const b = cta("Start background service", async () => {
+  const check = async (): Promise<boolean> => {
+    await S.refresh();
+    if (S.app?.daemon_up) {
+      S.go("tokens");
+      return true;
+    }
+    return false;
+  };
+  const b = cta("Start the background service", async () => {
     b.disabled = true;
     err.textContent = "";
     try {
       await startService();
       toast("ok", "STARTED", "The background service runs.");
-      await S.refresh();
-      S.go("tokens");
+      await check();
     } catch (e) {
       err.textContent = errText(e);
-      b.disabled = false;
     }
+    b.disabled = false;
   });
-  replace(
-    root,
-    simpleBar(null),
-    h(
-      "div",
-      { class: "center" },
-      eyebrow("DAEMON · NOT RUNNING"),
-      h("h1", { class: "disp" }, "Warden sleeps"),
-      h("p", { class: "lead" }, "The app is a front end. The background service holds the vault and rotates your tokens. It does not run now."),
-      h("div", { class: "bar" }),
-      b,
-      err,
-      h("p", { class: "hint" }, "This runs: aivory-warden service install"),
-    ),
+  const retry = btn("Try again", async () => {
+    err.textContent = "";
+    if (!(await check().catch(() => false))) err.textContent = "The background service still does not run.";
+  });
+  const page = h(
+    "div",
+    { class: "center" },
+    eyebrow("BACKGROUND SERVICE · NOT RUNNING"),
+    h("h1", { class: "disp" }, "The background service does not run"),
+    h("p", { class: "lead" }, "The service holds your vault and rotates your tokens. Warden checks again every 20 seconds."),
+    h("div", { class: "acts" }, b, retry),
+    err,
+    h("details", { class: "hint" }, h("summary", {}, "Advanced"), h("p", { class: "hint" }, "Terminal command: aivory-warden service install")),
   );
+  replace(root, simpleBar(null), page);
+  // Check again while this screen shows. The timer stops when the screen goes away.
+  const timer = setInterval(() => {
+    if (!page.isConnected) return clearInterval(timer);
+    void check().catch(() => undefined);
+  }, 20000);
 }

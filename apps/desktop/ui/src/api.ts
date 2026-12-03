@@ -45,6 +45,10 @@ export async function quickUnlock(): Promise<void> {
   const resp = (isTauri ? await invoke<Record<string, any>>("quick_unlock") : await mockCall({ type: "unlock_quick" })) as Record<string, any>;
   if (resp["type"] === "error") throw new ApiError(String(resp["code"]), String(resp["message"]));
 }
+/** Lock the vault. The background service keeps running. */
+export const lockVault = async (): Promise<void> => {
+  await call({ type: "lock" });
+};
 export const startService =(): Promise<void> => (isTauri ? invoke("start_service") : Promise.resolve());
 /** Start the daemon for now, without a login entry. */
 export const runDaemon = (): Promise<void> => (isTauri ? invoke("run_daemon") : Promise.resolve());

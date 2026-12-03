@@ -9,5 +9,5 @@ pub mod keychain;
 pub mod vault;
 
 pub use crypto::{KdfParams, SecretKey, derive_kek};
-pub use keychain::KeyFileCache;
+pub use keychain::{KeyFileCache, MemorySecretKeyStore, OsSecretKeyStore, SecretKeyStore};
 pub use vault::{AuditAction, AuditRecord, DeviceEntry, Vault};

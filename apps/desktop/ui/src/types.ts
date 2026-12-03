@@ -9,7 +9,11 @@ export type Item = {
   id: string; name: string; slug: string; kind: ItemKind; provider: Provider;
   provider_token_id: string | null; expires_at: string | null; created_at: string;
   rotated_at: string | null; policy: Policy; sinks: Sink[]; mcp: McpPolicy; tags: string[];
+  /** The last write result of each place, in the order of `sinks`. A missing entry means no result yet. */
+  sink_status?: SinkStatus[];
 };
+/** The last write result of one place. */
+export type SinkStatus = { last_written_at: string | null; last_error: string | null };
 export type Summary = {
   id: string; name: string; provider: ProviderKind; kind: ItemKind; expires_at: string | null;
   next_rotation: string | null; sink_count: number; auto_rotate: boolean;
@@ -19,7 +23,7 @@ export type Draft = {
   name: string; slug: string; kind: ItemKind; provider: Provider; expires_at: string | null;
   policy: Policy; sinks: Sink[]; mcp: McpPolicy; tags: string[];
 };
-export type Status = { version: string; locked: boolean; device_id: string; item_count: number; inbox_count: number };
+export type Status = { version: string; locked: boolean; device_id: string; item_count: number; inbox_count: number; secret_key_stored?: boolean };
 export type InboxEntry = { id: string; origin: string; label: string; captured_at: string; provider_hint?: string | null; expires_at?: string | null };
 export type Coffee = { paid_year: number | null; reminder_due: boolean; link: string; pledged: boolean; ticket: string; price_label: string };
 export type Audit = { at: string; device: string; item: string | null; action: string; detail: string };

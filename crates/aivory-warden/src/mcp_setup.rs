@@ -559,16 +559,17 @@ pub fn add(env: &Env, paths: &Paths, id: &str, binary: &Path) -> Result<Outcome>
             let tok = format!("WARDEN_TOKEN={}", token.expose());
             run_cli(
                 &cli,
+                // The name comes first: `-e` takes several values and would take the name too.
                 &[
                     "mcp",
                     "add",
+                    ENTRY,
                     "--scope",
                     "user",
                     "--transport",
                     "stdio",
                     "-e",
                     &tok,
-                    ENTRY,
                     "--",
                     &bin,
                     "mcp",

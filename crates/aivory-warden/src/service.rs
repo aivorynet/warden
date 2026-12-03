@@ -1,6 +1,7 @@
 //! Service install for systemd (Linux), launchd (macOS) and the `HKCU` Run key (Windows).
 //!
 //! Windows uses the Run key because a logon task in Task Scheduler needs admin rights.
+//! The Run entry starts the daemon through `conhost.exe --headless`, so no console window opens.
 //!
 //! The render functions are pure, so unit tests run on every OS.
 
@@ -89,8 +90,47 @@ pub fn launchd_plist(exe: &Path) -> String {
     )
 }
 
+/// Path of `conhost.exe`, below `SystemRoot` (default `C:\Windows`).
+pub fn conhost_path() -> PathBuf {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    PathBuf::from(root).join("System32").join("conhost.exe")
+}
+
+/// The Run entry value: the daemon under a headless console host, so no window opens.
+pub fn run_value(conhost: &Path, exe: &Path) -> String {
+    format!(
+        "\"{}\" --headless \"{}\" daemon",
+        conhost.display(),
+        exe.display()
+    )
+}
+
+/// The new Run value for an old entry (`"<exe>" daemon`, which opens a console window).
+/// `None` when the entry already uses the headless console host or has another form.
+pub fn upgraded_run_value(old: &str, conhost: &Path) -> Option<String> {
+    let old = old.trim();
+    if old.contains("--headless") {
+        return None;
+    }
+    let exe = old.strip_prefix('"')?.strip_suffix("\" daemon")?;
+    if exe.is_empty() || exe.contains('"') {
+        return None;
+    }
+    Some(run_value(conhost, Path::new(exe)))
+}
+
+/// The value of the `REG_SZ` line in `reg query` output.
+fn reg_query_value(out: &str) -> Option<&str> {
+    out.lines()
+        .find_map(|l| l.split_once("REG_SZ").map(|(_, v)| v.trim()))
+}
+
 /// Arguments of `reg` that create the Run entry for `name`.
-pub fn reg_add_args(exe: &Path, name: &str) -> CmdLine {
+pub fn reg_add_args(conhost: &Path, exe: &Path, name: &str) -> CmdLine {
+    reg_add_value(&run_value(conhost, exe), name)
+}
+
+fn reg_add_value(value: &str, name: &str) -> CmdLine {
     vec![
         "add".into(),
         RUN_KEY.into(),
@@ -99,7 +139,7 @@ pub fn reg_add_args(exe: &Path, name: &str) -> CmdLine {
         "/t".into(),
         "REG_SZ".into(),
         "/d".into(),
-        format!("\"{}\" daemon", exe.display()),
+        value.into(),
         "/f".into(),
     ]
 }
@@ -171,7 +211,7 @@ pub fn install_plan(os: Os, exe: &Path, home: &Path, uid: &str) -> InstallPlan {
         }
         Os::Windows => {
             let mut c = vec!["reg".to_owned()];
-            c.extend(reg_add_args(exe, task_name()));
+            c.extend(reg_add_args(&conhost_path(), exe, task_name()));
             InstallPlan {
                 file: None,
                 commands: vec![c],
@@ -236,9 +276,12 @@ pub fn status_command(os: Os, uid: &str) -> CmdLine {
 }
 
 fn run(c: &CmdLine) -> Result<std::process::Output> {
-    std::process::Command::new(&c[0])
-        .args(&c[1..])
-        .output()
+    let mut cmd = std::process::Command::new(&c[0]);
+    cmd.args(&c[1..]);
+    // A daemon without a console (started by the desktop app) would open a window for `reg`.
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
+    cmd.output()
         .map_err(|e| WardenError::Config(format!("cannot run {}: {e}", c[0])))
 }
 
@@ -342,6 +385,30 @@ pub fn uninstall() -> Result<()> {
     Ok(())
 }
 
+/// Rewrite an old Windows Run entry (`"<exe>" daemon`) to the headless form.
+///
+/// Older releases wrote the old form, which opens a console window at login. The daemon calls
+/// this on start, so an update fixes the entry without a new `service install`. It keeps the
+/// exe path of the entry, and it does nothing when no entry exists.
+pub fn upgrade_run_entry() -> Result<bool> {
+    if Os::current() != Os::Windows {
+        return Ok(false);
+    }
+    let out = run(&status_command(Os::Windows, ""))?;
+    if !out.status.success() {
+        return Ok(false);
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let Some(new) = reg_query_value(&text).and_then(|v| upgraded_run_value(v, &conhost_path()))
+    else {
+        return Ok(false);
+    };
+    let mut c = vec!["reg".to_owned()];
+    c.extend(reg_add_value(&new, task_name()));
+    run_ok(&c)?;
+    Ok(true)
+}
+
 /// Report the service state. Return true when the service is installed and active.
 pub fn status() -> Result<(bool, String)> {
     let c = status_command(Os::current(), &uid());
@@ -371,7 +438,11 @@ mod tests {
 
     #[test]
     fn reg_command_matches_spec() {
-        let a = reg_add_args(Path::new(r"C:\Apps\aivory-warden.exe"), "AivoryWarden");
+        let a = reg_add_args(
+            Path::new(r"C:\Windows\System32\conhost.exe"),
+            Path::new(r"C:\Apps\aivory-warden.exe"),
+            "AivoryWarden",
+        );
         assert_eq!(
             a,
             [
@@ -382,10 +453,25 @@ mod tests {
                 "/t",
                 "REG_SZ",
                 "/d",
-                r#""C:\Apps\aivory-warden.exe" daemon"#,
+                r#""C:\Windows\System32\conhost.exe" --headless "C:\Apps\aivory-warden.exe" daemon"#,
                 "/f"
             ]
         );
+    }
+
+    #[test]
+    fn old_run_entry_upgrades_once() {
+        let conhost = Path::new(r"C:\Windows\System32\conhost.exe");
+        let old = r#""C:\Users\u\AppData\Local\Microsoft\WindowsApps\aivory-warden.exe" daemon"#;
+        let new = upgraded_run_value(old, conhost).unwrap();
+        assert_eq!(
+            new,
+            r#""C:\Windows\System32\conhost.exe" --headless "C:\Users\u\AppData\Local\Microsoft\WindowsApps\aivory-warden.exe" daemon"#
+        );
+        assert_eq!(upgraded_run_value(&new, conhost), None);
+        assert_eq!(upgraded_run_value("other.exe /x", conhost), None);
+        let query = "\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\r\n    AivoryWarden    REG_SZ    \"C:\\a.exe\" daemon\r\n\r\n";
+        assert_eq!(reg_query_value(query), Some(r#""C:\a.exe" daemon"#));
     }
 
     #[test]

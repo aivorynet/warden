@@ -17,7 +17,7 @@ use warden_core::{
 };
 use warden_engine::TOKEN_SECRET;
 use warden_ipc::Client;
-use warden_vault::{KdfParams, SecretKey, Vault, keychain};
+use warden_vault::{KdfParams, OsSecretKeyStore, SecretKey, SecretKeyStore, Vault, keychain};
 
 /// Aivory Warden: rotate access tokens and use them without handling them.
 #[derive(Debug, Parser)]
@@ -545,6 +545,10 @@ async fn run(ctx: &Ctx, cmd: Cmd) -> Code {
         Cmd::Mcp => mcp(ctx).await,
         Cmd::McpSetup(a) => mcp_setup(ctx, a),
         Cmd::Daemon { key_file } => {
+            // Older releases wrote a Run entry that opens a console window at login.
+            if let Err(e) = service::upgrade_run_entry() {
+                tracing::warn!("cannot upgrade the login entry: {e}");
+            }
             daemon::run(ctx.paths.clone(), ctx.vault.clone(), key_file).await?;
             Ok(0)
         }
@@ -916,6 +920,13 @@ async fn init(ctx: &Ctx, a: InitArgs) -> Code {
         Vault::create_with_params(&dir, password.expose(), None, &device, &local, kdf)?
     };
     std::fs::write(ctx.paths.device_id_file(), vault.device_id().to_string())?;
+    // This device now knows the vault: keep the Secret Key in the OS keychain, so the
+    // password alone unlocks it. A failure only means that unlock asks for the key.
+    if !keychain_off()
+        && let Err(e) = OsSecretKeyStore.store(&vault.vault_id(), &sk)
+    {
+        eprintln!("warning: cannot store the Secret Key in the keychain: {e}");
+    }
     let ticket = warden_coffee::ticket_no(
         &vault.device_id().to_string(),
         chrono::Datelike::year(&Utc::now()),
@@ -933,7 +944,7 @@ async fn init(ctx: &Ctx, a: InitArgs) -> Code {
         Ok(mut c) => {
             let req = Request::Unlock {
                 password: password.clone(),
-                secret_key: SecretValue::new(sk.to_string()),
+                secret_key: Some(SecretValue::new(sk.to_string())),
             };
             call(&mut c, req)
                 .await
@@ -1010,17 +1021,36 @@ async fn unlock(ctx: &Ctx) -> Code {
         return Ok(0);
     }
     let password = prompt_secret("WARDEN_PASSWORD", "Vault password: ", false)?;
-    let sk = prompt_secret("WARDEN_SECRET_KEY", "Secret Key: ", false)?;
-    call(
-        &mut c,
-        Request::Unlock {
-            password,
-            secret_key: sk,
-        },
-    )
-    .await?;
+    // Without the key, the daemon reads it from the keychain of this device. It answers
+    // `secret_key_needed` when none is stored: then ask for it.
+    let req = Request::Unlock {
+        password: password.clone(),
+        secret_key: env_secret("WARDEN_SECRET_KEY"),
+    };
+    match c.call(req).await? {
+        Response::Error { code, .. } if code == "secret_key_needed" => {
+            let sk = prompt_secret("WARDEN_SECRET_KEY", "Secret Key: ", false)?;
+            call(
+                &mut c,
+                Request::Unlock {
+                    password,
+                    secret_key: Some(sk),
+                },
+            )
+            .await?;
+        }
+        Response::Error { code, message } => {
+            return Err(WardenError::Ipc(format!("{message} [{code}]")));
+        }
+        _ => {}
+    }
     println!("\u{2713} vault unlocked");
     Ok(0)
+}
+
+/// True when `WARDEN_NO_KEYCHAIN` is set.
+fn keychain_off() -> bool {
+    std::env::var_os("WARDEN_NO_KEYCHAIN").is_some_and(|v| !v.is_empty())
 }
 
 // ---------------------------------------------------------------- status, list, show
@@ -1725,8 +1755,20 @@ fn open_local_vault(ctx: &Ctx) -> Result<Vault> {
         return Vault::open_with_key(&dir, &key, &local);
     }
     let pw = prompt_secret("WARDEN_PASSWORD", "Vault password: ", false)?;
-    let sk = prompt_secret("WARDEN_SECRET_KEY", "Secret Key: ", false)?;
-    let sk: SecretKey = sk.expose().parse()?;
+    let stored = (!no_keychain)
+        .then(|| {
+            let raw = std::fs::read(dir.join("header.json")).ok()?;
+            let v: serde_json::Value = serde_json::from_slice(&raw).ok()?;
+            let vid = serde_json::from_value(v.get("vault_id")?.clone()).ok()?;
+            OsSecretKeyStore.load(&vid).ok().flatten()
+        })
+        .flatten();
+    let sk: SecretKey = match stored {
+        Some(k) => k,
+        None => prompt_secret("WARDEN_SECRET_KEY", "Secret Key: ", false)?
+            .expose()
+            .parse()?,
+    };
     Vault::open(&dir, pw.expose(), &sk, &local)
 }
 

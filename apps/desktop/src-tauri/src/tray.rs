@@ -1,14 +1,116 @@
-//! The tray icon: Open, Rotate due tokens, Inbox, Settings, Lock now, Quit app.
+//! The tray icon. A left click toggles the popup window. The menu has Open, Rotate, Inbox, Settings, Lock, Quit.
 
 use crate::daemon::Daemon;
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, Rect, WebviewUrl, WebviewWindowBuilder,
+    WindowEvent,
+};
 
-/// Show and focus the main window.
+/// Label of the tray popup window.
+const POPUP: &str = "tray";
+/// Size of the popup in logical pixels. It matches the design.
+const POPUP_SIZE: (f64, f64) = (360.0, 440.0);
+/// A click on the tray icon this soon after the popup hid does not show it again.
+/// The click itself takes the focus away and hides the popup first.
+const REHIDE_MS: u64 = 300;
+/// Time of the last hide, in ms since the Unix epoch.
+static LAST_HIDE: AtomicU64 = AtomicU64::new(0);
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Hide the tray popup, if it exists.
+pub fn hide_popup(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window(POPUP) {
+        let _ = w.hide();
+    }
+}
+
+/// Create the hidden popup window once. It loads the app UI with the `#tray` route.
+fn create_popup(app: &AppHandle) -> tauri::Result<()> {
+    let w = WebviewWindowBuilder::new(app, POPUP, WebviewUrl::App("index.html#tray".into()))
+        .title("Aivory Warden")
+        .inner_size(POPUP_SIZE.0, POPUP_SIZE.1)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .decorations(false)
+        .shadow(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .visible(false)
+        .focused(false)
+        .build()?;
+    let win = w.clone();
+    w.on_window_event(move |event| match event {
+        WindowEvent::Focused(false) => {
+            LAST_HIDE.store(now_ms(), Ordering::Relaxed);
+            let _ = win.hide();
+        }
+        WindowEvent::CloseRequested { api, .. } => {
+            // Never close this window. Quit and close-to-tray logic belong to the main window.
+            api.prevent_close();
+            let _ = win.hide();
+        }
+        _ => {}
+    });
+    Ok(())
+}
+
+/// Show the popup near the tray icon, or hide it when it is visible.
+fn toggle_popup(app: &AppHandle, icon: Rect) {
+    let Some(w) = app.get_webview_window(POPUP) else {
+        return;
+    };
+    if w.is_visible().unwrap_or(false) {
+        let _ = w.hide();
+        return;
+    }
+    if now_ms().saturating_sub(LAST_HIDE.load(Ordering::Relaxed)) < REHIDE_MS {
+        return;
+    }
+    place_popup(app, &w, icon);
+    let _ = w.show();
+    let _ = w.set_focus();
+    let _ = app.emit("tray-shown", ());
+}
+
+/// Put the popup above or below the tray icon and keep it inside the work area.
+fn place_popup(app: &AppHandle, w: &tauri::WebviewWindow, icon: Rect) {
+    let scale = w.scale_factor().unwrap_or(1.0);
+    let pos = icon.position.to_physical::<f64>(scale);
+    let size = icon.size.to_physical::<f64>(scale);
+    let (cx, cy) = (pos.x + size.width / 2.0, pos.y + size.height / 2.0);
+    let Ok(outer) = w.outer_size() else { return };
+    let (pw, ph) = (f64::from(outer.width), f64::from(outer.height));
+    let Ok(Some(mon)) = app.monitor_from_point(cx, cy) else {
+        return;
+    };
+    let area = mon.work_area();
+    let (ax, ay) = (f64::from(area.position.x), f64::from(area.position.y));
+    let (aw, ah) = (f64::from(area.size.width), f64::from(area.size.height));
+    let gap = 8.0 * scale;
+    let x = (cx - pw / 2.0).clamp(ax, (ax + aw - pw).max(ax));
+    let y = if cy < ay + ah / 2.0 {
+        pos.y + size.height + gap
+    } else {
+        pos.y - ph - gap
+    };
+    let y = y.clamp(ay, (ay + ah - ph).max(ay));
+    let _ = w.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
+}
+
+/// Show and focus the main window. The tray popup hides.
 pub fn show_main(app: &AppHandle) {
+    hide_popup(app);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();
@@ -47,13 +149,14 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, event| {
-            if let tauri::tray::TrayIconEvent::Click {
-                button: tauri::tray::MouseButton::Left,
-                button_state: tauri::tray::MouseButtonState::Up,
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                rect,
                 ..
             } = event
             {
-                show_main(tray.app_handle());
+                toggle_popup(tray.app_handle(), rect);
             }
         })
         .on_menu_event(|app, event| match event.id().as_ref() {
@@ -89,6 +192,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         builder = builder.icon(icon.clone());
     }
     builder.build(app)?;
+    create_popup(app)?;
 
     let app = app.clone();
     tauri::async_runtime::spawn(async move {

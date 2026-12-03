@@ -87,7 +87,7 @@ export function kitCard(kit: Kit, done?: () => void): HTMLElement {
     { class: "kit", "aria-label": "Emergency Kit" },
     h("div", { class: "hd" }, h("h2", {}, "Emergency Kit"), h("span", { class: "mono steel small" }, "FIRST RUN")),
     h("p", { class: "lead small" }, "Print this page or keep it offline. Without it a lost password means a lost vault."),
-    h("div", { class: "sk" }, h("span", { class: "k" }, "SECRET KEY"), h("span", { class: "v" }, kit.secret_key)),
+    h("div", { class: "sk" }, h("span", { class: "k" }, "SECRET KEY"), h("span", { class: "v" }, kit.secret_key), h("span", { class: "hint" }, "0 is the digit zero. The key has no letters O, I, L or U.")),
     h("div", { class: "f" }, h("span", { class: "k" }, "MASTER PASSWORD"), h("span", { class: "blank" })),
     h("div", { class: "f" }, h("span", { class: "k" }, "VAULT ID"), h("span", { class: "v" }, kit.vault)),
     h("div", { class: "btns" }, btn("Save as PDF", () => window.print(), "solid"), btn("I stored it", () => done?.())),

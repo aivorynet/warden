@@ -170,3 +170,17 @@ MS STORE CERT FAIL (branch store-no-unvirtualized, 2026-12-03, NOT committed):
 - Gates green (279 tests). cargo deny advisories fails on main too: curve25519-dalek (AVX-512), not from this change.
 - Paul approved (2026-12-03): commit, release 2026.11.3, replace the MSIX, resubmit.
 NEXT: wait for certification; then test the Store install (tray, login entry, extension, Hello).
+- 2026-12-03 done: v2026.11.3 tagged + pushed (GitLab, GitHub), release run 47075630495 green. MSIX 2026.11.3 uploaded
+  (2026.11.2 removed), resubmitted. APPROVED + LIVE in the Microsoft Store the same day (9MZ0VQZ1V112).
+- CI on main fails since 2026.11.2: deny (curve25519-dalek advisory) and packaged.rs tests on macOS/Linux
+  (Windows paths in the tests; needs #[cfg(windows)]). Not fixed.
+- Store install test (2026-12-03, winget -s msstore, Paul approved): 2026.11.3 installed. Desktop app started from
+  the Start menu registers Edge + Chrome native host in real HKCU -> LocalState manifest -> alias path. Native
+  message through the alias works (no daemon yet: "unavailable"). Paul's part open: vault, tray, login entry, Hello.
+- Stale dev login entry HKCU Run "AivoryWarden" -> target\release\aivory-warden.exe daemon (Store daemon entry uses
+  the same name and overwrites it when background rotation is turned on).
+- SEVERE BUG (2026-12-03, Paul): Store vault did not unlock. Cause: the kit font (Martian Mono) draws 0 with a slash;
+  Paul typed the letter U+00D8; the parser counted bytes -> "must have 25 characters after A3". Fix in 2026.11.4:
+  parser maps O-with-stroke and other zero look-alikes to 0, I/L/| to 1, Unicode dashes to -, counts chars and
+  says how many it found; kit shows the key in Instrument Sans with a hint. Paul's vault opens with the fixed parser.
+- 2026.11.4: commit, tag, push, MSIX upload + Store submission (Paul approved).

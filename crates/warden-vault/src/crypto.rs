@@ -115,15 +115,28 @@ impl fmt::Display for SecretKey {
     }
 }
 
+/// True for `-` and the Unicode dashes that a PDF viewer or a word processor puts in its place.
+fn is_dash(c: char) -> bool {
+    matches!(
+        c,
+        '-' | '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{FE63}' | '\u{FF0D}'
+    )
+}
+
 impl FromStr for SecretKey {
     type Err = WardenError;
     fn from_str(s: &str) -> Result<Self> {
+        // People type the key from a printout: the slashed zero of the font looks like an O
+        // with a stroke (U+00D8), and a PDF viewer copies dashes as Unicode dashes. Accept
+        // those look-alikes, and count characters, not bytes.
         let up: Zeroizing<String> = Zeroizing::new(
             s.chars()
-                .filter(|c| !c.is_whitespace() && *c != '-')
+                .filter(|c| !c.is_whitespace() && !is_dash(*c))
                 .map(|c| match c.to_ascii_uppercase() {
-                    'O' => '0',
-                    'I' | 'L' => '1',
+                    'O' | '\u{D8}' | '\u{F8}' | '\u{2205}' | '\u{2300}' | '\u{398}' | '\u{3B8}' => {
+                        '0'
+                    }
+                    'I' | 'L' | '|' => '1',
                     o => o,
                 })
                 .collect(),
@@ -131,8 +144,11 @@ impl FromStr for SecretKey {
         let body = up
             .strip_prefix("A3")
             .ok_or_else(|| verr("secret key must start with A3"))?;
-        if body.len() != 25 {
-            return Err(verr("secret key must have 25 characters after A3"));
+        let n = body.chars().count();
+        if n != 25 {
+            return Err(verr(format!(
+                "secret key must have 25 characters after A3, it has {n}"
+            )));
         }
         let mut v = Zeroizing::new(0u128);
         for c in body.bytes() {
@@ -257,6 +273,21 @@ mod tests {
                 .parse::<SecretKey>()
                 .is_err()
         );
+    }
+
+    #[test]
+    fn secret_key_accepts_printout_look_alikes() {
+        let k: SecretKey = "A3-00000-00000-00000-00000-0001Z".parse().unwrap();
+        // Slashed zero typed as O with a stroke, Unicode dashes, I and L for 1.
+        for typed in [
+            "A3-\u{D8}0000-00000-00000-00000-0001Z",
+            "a3\u{2010}0000\u{f8}\u{2013}00000\u{2212}00000-00000-000IZ",
+            "A3 00000 00000 00000 00000 000lz",
+        ] {
+            assert_eq!(typed.parse::<SecretKey>().unwrap(), k, "{typed}");
+        }
+        let e = "A3-00000-00000-00000-00000-0001".parse::<SecretKey>();
+        assert!(e.unwrap_err().to_string().contains("it has 24"));
     }
 
     #[test]

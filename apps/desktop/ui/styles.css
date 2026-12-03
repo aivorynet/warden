@@ -158,7 +158,9 @@ td .sub { font-family: var(--mono); font-size: 12px; color: var(--steel); }
 .kit .hd { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .kit .sk { display: flex; flex-direction: column; gap: 4px; border: 2px solid var(--green); padding: 12px 14px; }
 .kit .sk .k { font-family: var(--mono); font-size: 11px; color: var(--green); font-weight: 600; }
-.kit .sk .v { font-family: var(--mono); font-size: 20px; font-weight: 600; overflow-wrap: anywhere; user-select: all; }
+/* Not the mono font: its slashed zero reads as the letter O with a stroke. */
+.kit .sk .v { font-family: "Instrument Sans", sans-serif; font-variant-numeric: tabular-nums; letter-spacing: 0.06em; font-size: 22px; font-weight: 700; overflow-wrap: anywhere; user-select: all; }
+.kit .sk .hint { font-size: 11px; color: var(--steel, #555); }
 .kit .f { display: flex; flex-direction: column; gap: 4px; }
 .kit .f .k { font-family: var(--mono); font-size: 11px; font-weight: 600; }
 .kit .f .blank { height: 36px; border-bottom: 2px solid var(--ink); }

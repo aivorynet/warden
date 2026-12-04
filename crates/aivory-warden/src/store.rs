@@ -209,6 +209,32 @@ impl PairingFile {
             .map(|c| c.caps)
     }
 
+    /// Set the capabilities of the client that owns the token in `token_file`.
+    ///
+    /// Return true when the file changed. Return false when the capabilities already
+    /// match or the token is unknown.
+    pub fn set_caps_for_token_file(&self, token_file: &Path, caps: &[Capability]) -> Result<bool> {
+        let Some(token) = read_token(token_file)
+            .ok()
+            .and_then(|t| ClientToken::parse(&t).ok())
+        else {
+            return Ok(false);
+        };
+        self.with_lock(|| {
+            let h = token_hash(&token);
+            let mut doc = self.load()?;
+            let Some(c) = doc.clients.iter_mut().find(|c| c.hash == h) else {
+                return Ok(false);
+            };
+            if c.caps == caps {
+                return Ok(false);
+            }
+            c.caps = caps.to_vec();
+            atomic_write(&self.path, &serde_json::to_vec_pretty(&doc)?, true)?;
+            Ok(true)
+        })
+    }
+
     /// Return true when the token file holds a token that this store knows.
     pub fn token_file_valid(&self, token_file: &Path) -> bool {
         read_token(token_file)
@@ -403,6 +429,20 @@ mod tests {
         assert!(f.remove(&list[0].id).unwrap());
         assert_eq!(f.find(&t), None);
         assert!(!f.remove("0123456789ab").unwrap());
+    }
+
+    #[test]
+    fn old_pairing_upgrades_in_place() {
+        let d = tempfile::tempdir().unwrap();
+        let f = PairingFile::new(d.path().join("p.json"));
+        let t = f.add("native-host", &[Capability::InboxWrite]).unwrap();
+        let tf = d.path().join("tok");
+        write_token(&tf, &t).unwrap();
+        let both = [Capability::InboxWrite, Capability::ExtensionAdd];
+        assert!(f.set_caps_for_token_file(&tf, &both).unwrap());
+        assert_eq!(f.find(&t), Some(both.to_vec()));
+        assert!(!f.set_caps_for_token_file(&tf, &both).unwrap());
+        assert_eq!(f.list().unwrap().len(), 1);
     }
 
     #[test]

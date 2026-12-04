@@ -179,3 +179,62 @@ fn unpackaged_process_uses_the_normal_manifest_dir() {
         assert!(dirs[0].ends_with(r"Aivory\Warden\native-host"));
     }
 }
+
+struct Saver(Arc<Mutex<Vec<String>>>);
+
+#[async_trait]
+impl Upstream for Saver {
+    async fn call(&mut self, req: Request) -> warden_core::Result<Response> {
+        match req {
+            Request::ExtensionSave {
+                origin,
+                label,
+                provider_hint,
+                secret,
+                ..
+            } => {
+                self.0.lock().unwrap().push(format!(
+                    "{origin}|{label}|{}|{}",
+                    provider_hint.unwrap_or_default(),
+                    secret.expose()
+                ));
+                Ok(Response::ExtensionSaved {
+                    name: label,
+                    provider: "gitlab".into(),
+                    item: Some(warden_core::ItemId::new()),
+                    inbox: None,
+                })
+            }
+            _ => panic!("host forwarded a request other than ExtensionSave"),
+        }
+    }
+    fn can_extension_save(&self) -> bool {
+        true
+    }
+}
+
+#[tokio::test]
+async fn inbox_add_becomes_extension_save_with_the_capability() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let s2 = seen.clone();
+    let msg = json!({"type":"inbox_add","origin":"https://gitlab.example.com","label":"gl","value":"glpat-FAKE0000000000000000","provider_hint":"gitlab"});
+    let input = framed(&msg).await;
+    let mut out = Vec::new();
+    run(&input[..], &mut out, move || {
+        let s = s2.clone();
+        async move { Ok(Saver(s)) }
+    })
+    .await
+    .unwrap();
+    let mut r = &out[..];
+    let reply: Value =
+        serde_json::from_slice(&read_message(&mut r).await.unwrap().unwrap()).unwrap();
+    assert_eq!(reply["type"], "extension_saved");
+    assert_eq!(reply["name"], "gl");
+    assert!(reply["item"].is_string());
+    assert!(!reply.to_string().contains("FAKE0000"));
+    assert_eq!(
+        *seen.lock().unwrap(),
+        ["https://gitlab.example.com|gl|gitlab|glpat-FAKE0000000000000000"]
+    );
+}

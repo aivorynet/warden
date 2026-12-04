@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { defaultLabel, detectSelection, detectTokens, maskPair, maskValue, providerFromHost } from "./detect.js";
+import { preferKnown, defaultLabel, siteLabel, detectSelection, detectTokens, maskPair, maskValue, providerFromHost } from "./detect.js";
 
 // Synthetic fixtures only. None of these is a real token.
 const GL = "glpat-" + "Ab3dE6gH9jK2mN5pQ7xZ";
@@ -88,9 +88,9 @@ test("selection falls back to the selected word", () => {
   assert.equal(detectSelection(GL, "gitlab.com")[0]?.provider, "gitlab");
 });
 
-test("mask shows prefix and last 4 only", () => {
+test("mask shows prefix, first 4 and last 4 only", () => {
   const m = maskValue(GL);
-  assert.ok(m.startsWith("glpat-"));
+  assert.ok(m.startsWith("glpat-" + GL.slice(6, 10)));
   assert.ok(m.endsWith(GL.slice(-4)));
   assert.ok(!m.includes(GL.slice(8, 16)));
   assert.equal(maskValue(OAI_ADMIN).startsWith("sk-admin-"), true);
@@ -100,15 +100,15 @@ test("mask hides short values and never leaks the middle", () => {
   assert.ok(!maskValue("abcd1234").includes("abcd"));
   const v = "x".repeat(10) + "SECRETMIDDLE" + "y".repeat(10) + "7Qx2";
   const m = maskValue(v);
-  assert.ok(m.endsWith("7Qx2"));
+  assert.ok(m.startsWith("xxxx") && m.endsWith("7Qx2"));
   assert.ok(!m.includes("SECRET"));
 });
 
 test("pair mask", () => {
   const m = maskPair(`${AKIA}:${AWS_SECRET}`);
   assert.ok(m.endsWith(AWS_SECRET.slice(-4)));
-  assert.ok(!m.includes(AWS_SECRET.slice(0, 20)));
-  assert.ok(!m.includes(AKIA.slice(4)));
+  assert.ok(m.includes(":" + AWS_SECRET.slice(0, 4)));
+  assert.ok(!m.includes(AWS_SECRET.slice(4, 20)));
 });
 
 test("provider hints", () => {
@@ -118,4 +118,17 @@ test("provider hints", () => {
   assert.equal(providerFromHost("platform.openai.com"), "openai");
   assert.equal(defaultLabel("gitlab"), "gitlab-token");
   assert.equal(defaultLabel("other"), "token");
+  assert.equal(defaultLabel("other", "id.atlassian.com"), "atlassian-token");
+  assert.equal(defaultLabel("other", "github.com"), "github-token");
+  assert.equal(defaultLabel("other", "accounts.hetzner.com"), "hetzner-token");
+  assert.equal(defaultLabel("gitlab", "gitlab.ilscipio.com"), "gitlab-token");
+  assert.equal(siteLabel("www.example.co.uk"), "example");
+  assert.equal(siteLabel("localhost"), "localhost");
+});
+
+test("preferKnown drops generic candidates when a known format exists", () => {
+  const known = { value: "github_pat_x", provider: "github" as const, kind: "GitHub fine-grained token" };
+  const gen = { value: "abc", provider: "other" as const, kind: "High-entropy string" };
+  assert.deepEqual(preferKnown([gen, known, gen]), [known]);
+  assert.deepEqual(preferKnown([gen, gen]), [gen, gen]);
 });

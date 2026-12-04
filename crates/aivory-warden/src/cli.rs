@@ -1954,6 +1954,9 @@ fn service_cmd(cmd: ServiceCmd) -> Code {
     }
 }
 
+/// Capabilities of the native host pairing.
+const NATIVE_HOST_CAPS: [Capability; 2] = [Capability::InboxWrite, Capability::ExtensionAdd];
+
 fn extension(ctx: &Ctx, cmd: ExtensionCmd) -> Code {
     match cmd {
         ExtensionCmd::Install { ids } => {
@@ -1970,8 +1973,12 @@ fn extension(ctx: &Ctx, cmd: ExtensionCmd) -> Code {
             }
             std::fs::create_dir_all(&ctx.paths.config)?;
             let pairing = PairingFile::new(ctx.paths.pairing_file());
-            if !pairing.token_file_valid(&ctx.paths.native_host_token()) {
-                let t = pairing.add("native-host", &[Capability::InboxWrite])?;
+            if pairing.token_file_valid(&ctx.paths.native_host_token()) {
+                // An older pairing holds only `InboxWrite`. Upgrade it in place.
+                pairing
+                    .set_caps_for_token_file(&ctx.paths.native_host_token(), &NATIVE_HOST_CAPS)?;
+            } else {
+                let t = pairing.add("native-host", &NATIVE_HOST_CAPS)?;
                 store::write_token(&ctx.paths.native_host_token(), &t)?;
             }
             let exe = crate::packaged::stable_exe(std::env::current_exe()?);

@@ -44,16 +44,18 @@ To make the Chrome Web Store or Edge Add-ons package, use this key.
    `HKCU\Software\Microsoft\Edge\NativeMessagingHosts\net.aivory.warden` points to the manifest in
    `%LOCALAPPDATA%\Aivory\Warden\native-host\net.aivory.warden.json`.
    On macOS and Linux the manifest is in the per-user `NativeMessagingHosts` folder of Edge and Chrome.
-7. Start the Warden daemon. Create a pairing token with only `inbox_write` and give its path to the host.
+7. Start the Warden daemon. `awd extension install` creates the pairing token (`inbox_write` + `extension_add`).
 8. Open a local test page that shows a fake token, for example `glpat-` followed by 20 random characters.
 9. Click the extension icon and click "Scan this page". Check that the value shows masked.
-10. Set a name. Click "Send to inbox". Check that the status line says "Sent".
-11. Open the Warden app or run `awd inbox`. Check that the entry is in the inbox. Confirm or reject it.
+10. Check the name. Click "Save". Check that the status line says "Saved to Warden as <name>".
+11. Open the Warden app or run `awd list`. Check that the token is there. A token that the provider check rejects goes to the inbox.
 12. Select a token on the page, right-click, and choose "Save selection to Warden". Check that the popup opens with the masked value.
 13. Unregister: `awd extension uninstall`, or `warden_native_host::unregister()`.
 
 ## Notes
 
 - Fonts are IBM Plex Sans and JetBrains Mono when installed. The popup loads no remote font.
-- The wire request `InboxAdd` has only `origin`, `label` and `value`. The host drops `provider_hint` and `expires_at`.
+- With `extension_add` the host sends `ExtensionSave` (origin, label, provider hint, end date, value). Without it the
+  host falls back to `InboxAdd`.
+- When Warden does not run, the popup says so and disables Save.
 - A token with only `inbox_write` cannot call `inbox_list`. The popup then shows a note and the inbox shows in the app.

@@ -48,10 +48,31 @@ struct Creds {
     session_token: Option<String>,
 }
 
+/// Read a credential: JSON `{access_key_id, secret_access_key}` or `<key id>:<secret>`, the
+/// form that the browser extension captures.
 fn parse_creds(c: &SecretValue) -> Result<Creds> {
-    serde_json::from_str(c.expose()).map_err(|_| {
-        WardenError::Config("aws credential must be JSON {access_key_id, secret_access_key}".into())
-    })
+    let raw = c.expose().trim();
+    if let Ok(creds) = serde_json::from_str::<Creds>(raw) {
+        return Ok(creds);
+    }
+    match raw.split_once(':') {
+        Some((id, secret))
+            if (id.starts_with("AKIA") || id.starts_with("ASIA"))
+                && id.len() == 20
+                && id.bytes().all(|b| b.is_ascii_alphanumeric())
+                && secret.len() == 40 =>
+        {
+            Ok(Creds {
+                access_key_id: id.to_owned(),
+                secret_access_key: secret.to_owned(),
+                session_token: None,
+            })
+        }
+        _ => Err(WardenError::Config(
+            "aws credential must be JSON {access_key_id, secret_access_key} or <key id>:<secret>"
+                .into(),
+        )),
+    }
 }
 
 fn hmac(key: &[u8], data: &[u8]) -> Vec<u8> {
@@ -449,6 +470,15 @@ const ORPHAN_SKEW: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn creds_from_extension_form() {
+        let v = SecretValue::new(format!("AKIAEXAMPLE000000000:{}", "a".repeat(40)));
+        let c = parse_creds(&v).unwrap();
+        assert_eq!(c.access_key_id, "AKIAEXAMPLE000000000");
+        assert_eq!(c.secret_access_key.len(), 40);
+        assert!(parse_creds(&SecretValue::new("AKIA:short".to_string())).is_err());
+    }
     use super::*;
     use crate::http::testutil::{create_req, rotate_req};
     use serde_json::json;

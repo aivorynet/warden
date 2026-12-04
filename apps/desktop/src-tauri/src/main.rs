@@ -399,6 +399,28 @@ fn main() {
                     eprintln!("aivory-warden-desktop: browser extension not registered: {e}");
                 }
             });
+            // The browser extension adds tokens through the daemon, which has no push channel.
+            // Poll the counts and tell the UI to refresh when they change. No OS notification:
+            // the app has no notification plugin.
+            let app_handle = app.handle().clone();
+            let d = app.state::<Arc<Daemon>>().inner().clone();
+            tauri::async_runtime::spawn(async move {
+                let mut last: Option<(u64, u64)> = None;
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                    let Ok(s) = d.call(serde_json::json!({ "type": "status" })).await else {
+                        continue;
+                    };
+                    let now = (
+                        s["item_count"].as_u64().unwrap_or(0),
+                        s["inbox_count"].as_u64().unwrap_or(0),
+                    );
+                    if last.is_some_and(|l| l != now) {
+                        let _ = app_handle.emit("state-changed", ());
+                    }
+                    last = Some(now);
+                }
+            });
             Ok(())
         })
         .run(tauri::generate_context!())

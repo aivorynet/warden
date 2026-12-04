@@ -14,8 +14,8 @@ use warden_core::ipc::{
     Response, StatusInfo,
 };
 use warden_core::{
-    Clock, DeviceId, Item, ItemId, ItemKind, Result, SecretValue, Settings, SystemClock,
-    WardenError, next_rotation,
+    Clock, DeviceId, Item, ItemId, ItemKind, ProviderKind, ProviderRef, Result, SecretValue,
+    Settings, SystemClock, WardenError, next_rotation,
 };
 use warden_engine::{
     Engine, EngineConfig, EngineEvent, ItemStatus as EngineStatus, ProviderFactory,
@@ -105,6 +105,8 @@ pub struct Daemon {
     key_file: Option<KeyFileCache>,
     notifier: Arc<Notifier>,
     coffee_lock: Arc<Mutex<()>>,
+    /// Builds providers for the engine and for `ExtensionSave`. Tests inject fakes.
+    providers: ProviderFactory,
 }
 
 impl std::fmt::Debug for Daemon {
@@ -146,6 +148,69 @@ fn valid_slug(s: &str) -> bool {
         && s.len() <= 40
         && s.bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+}
+
+/// How long `ExtensionSave` waits for the provider check.
+const VERIFY_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Map the provider hint of a page to a provider. An unknown hint gives `Manual`.
+fn provider_kind_from_hint(hint: Option<&str>) -> ProviderKind {
+    let h = hint.unwrap_or_default().to_ascii_lowercase();
+    if h.contains("gitlab") {
+        ProviderKind::GitLab
+    } else if h.contains("cloudflare") {
+        ProviderKind::Cloudflare
+    } else if h.contains("aws") {
+        ProviderKind::AwsIam
+    } else if h.contains("openai") {
+        ProviderKind::OpenAi
+    } else {
+        ProviderKind::Manual
+    }
+}
+
+fn provider_kind_name(kind: ProviderKind) -> &'static str {
+    match kind {
+        ProviderKind::GitLab => "gitlab",
+        ProviderKind::AwsIam => "aws-iam",
+        ProviderKind::Cloudflare => "cloudflare",
+        ProviderKind::OpenAi => "openai",
+        ProviderKind::Command => "command",
+        ProviderKind::Manual => "manual",
+    }
+}
+
+/// Provider config for a token from the page `origin`. A self-hosted GitLab gets its API root.
+fn extension_provider_config(kind: ProviderKind, origin: &str) -> serde_json::Value {
+    let origin = origin.trim_end_matches('/');
+    let host = origin.split("://").nth(1).unwrap_or_default();
+    let host = host.split('/').next().unwrap_or_default();
+    let https = origin.starts_with("https://");
+    let local = host.starts_with("localhost") || host.starts_with("127.0.0.1");
+    if kind == ProviderKind::GitLab
+        && !host.is_empty()
+        && !host.eq_ignore_ascii_case("gitlab.com")
+        && (https || local)
+    {
+        return serde_json::json!({ "base_url": format!("{origin}/api/v4") });
+    }
+    serde_json::json!({})
+}
+
+/// Slug for a name: lower case letters and digits, other characters become `-`, at most 40.
+fn slugify(name: &str) -> String {
+    let s: String = name
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let s = s.trim_matches('-');
+    let s = if s.is_empty() { "token" } else { s };
+    s.chars()
+        .take(40)
+        .collect::<String>()
+        .trim_matches('-')
+        .to_owned()
 }
 
 fn read_device_id(paths: &Paths) -> Option<DeviceId> {
@@ -193,6 +258,7 @@ impl Daemon {
             key_file: None,
             notifier,
             coffee_lock: Arc::new(Mutex::new(())),
+            providers: warden_engine::default_provider_factory(),
         })
     }
 
@@ -408,7 +474,7 @@ impl Daemon {
             tracing::warn!("cannot write the device id file: {e}");
         }
         let vault = Arc::new(Mutex::new(vault));
-        let providers: ProviderFactory = warden_engine::default_provider_factory();
+        let providers: ProviderFactory = Arc::clone(&self.providers);
         let sinks: SinkFactory = Arc::new(warden_sinks::build);
         let engine = Arc::new(Engine::with_config(
             Arc::clone(&vault),
@@ -621,16 +687,26 @@ impl Daemon {
     }
 
     async fn add_item(&self, draft: ItemDraft, secret: SecretValue) -> Response {
+        self.add_item_with(draft, secret, None).await
+    }
+
+    async fn add_item_with(
+        &self,
+        draft: ItemDraft,
+        secret: SecretValue,
+        provider_token_id: Option<String>,
+    ) -> Response {
         let u = match self.require() {
             Ok(u) => u,
             Err(r) => return r,
         };
         let item = {
             let mut v = lock(&u.vault);
-            let item = match self.new_item(&v, draft) {
+            let mut item = match self.new_item(&v, draft) {
                 Ok(i) => i,
                 Err(r) => return r,
             };
+            item.provider_token_id = provider_token_id;
             let secrets = [(TOKEN_SECRET.to_owned(), secret.clone())]
                 .into_iter()
                 .collect();
@@ -1135,6 +1211,17 @@ impl Daemon {
             Ok(v) => v,
             Err(e) => return err_resp(&e),
         };
+        let mut draft = draft;
+        let origin = self
+            .inbox
+            .list()
+            .ok()
+            .and_then(|l| l.into_iter().find(|e| e.id == id).map(|e| e.origin));
+        if let Some(tag) = origin.as_deref().and_then(site_tag)
+            && !draft.tags.contains(&tag)
+        {
+            draft.tags.push(tag);
+        }
         let r = self.add_item(draft, value).await;
         // The item is stored in both cases, so the entry goes.
         let stored = match &r {
@@ -1146,6 +1233,102 @@ impl Daemon {
             return err_resp(&e);
         }
         r
+    }
+
+    /// Save a token that the user confirmed in the browser extension.
+    ///
+    /// The daemon checks the token with its provider and adds the item. When the check fails,
+    /// the token goes to the inbox, so nothing is lost. The response never holds the secret.
+    async fn extension_save(
+        &self,
+        origin: String,
+        label: String,
+        provider_hint: Option<String>,
+        expires_at: Option<chrono::DateTime<Utc>>,
+        secret: SecretValue,
+    ) -> Response {
+        if let Err(r) = self.require() {
+            return r;
+        }
+        let label = label.trim().to_owned();
+        if label.is_empty() || secret.expose().is_empty() {
+            return error("bad_request", "label and secret are required");
+        }
+        let kind = provider_kind_from_hint(provider_hint.as_deref());
+        let provider = ProviderRef {
+            kind,
+            config: extension_provider_config(kind, &origin),
+        };
+        let mut token_id = None;
+        let mut expires_at = expires_at;
+        if kind != ProviderKind::Manual {
+            let checked = match (self.providers)(&provider) {
+                Ok(p) => tokio::time::timeout(VERIFY_TIMEOUT, p.verify(&secret)).await,
+                Err(e) => Ok(Err(e)),
+            };
+            match checked {
+                Ok(Ok(info)) => {
+                    token_id = Some(info.provider_token_id);
+                    expires_at = info.expires_at.or(expires_at);
+                }
+                // The check failed. Keep the token in the inbox.
+                _ => {
+                    let name = provider_kind_name(kind);
+                    return match self.inbox_add(
+                        origin,
+                        label.clone(),
+                        secret,
+                        provider_hint,
+                        expires_at,
+                    ) {
+                        Response::InboxAdded { id } => Response::ExtensionSaved {
+                            name: label,
+                            provider: name.into(),
+                            item: None,
+                            inbox: Some(id),
+                        },
+                        other => other,
+                    };
+                }
+            }
+        }
+        for n in 1..=100u32 {
+            let name = if n == 1 {
+                label.clone()
+            } else {
+                format!("{label}-{n}")
+            };
+            let draft = ItemDraft {
+                slug: slugify(&name),
+                name: name.clone(),
+                kind: ItemKind::Admin,
+                provider: provider.clone(),
+                expires_at,
+                policy: warden_core::RotationPolicy {
+                    auto_rotate: kind != ProviderKind::Manual,
+                    ..Default::default()
+                },
+                sinks: Vec::new(),
+                mcp: warden_core::McpPolicy::default(),
+                tags: site_tag(&origin).into_iter().collect(),
+            };
+            match self
+                .add_item_with(draft, secret.clone(), token_id.clone())
+                .await
+            {
+                Response::Added { item } => {
+                    return Response::ExtensionSaved {
+                        name,
+                        provider: provider_kind_name(kind).into(),
+                        item: Some(item),
+                        inbox: None,
+                    };
+                }
+                Response::Error { code, .. } if code == "conflict" => continue,
+                other => return other,
+            }
+        }
+        error("conflict", "no free name for this token")
     }
 
     fn inbox_add(
@@ -1301,6 +1484,16 @@ impl Handler for Daemon {
                 let origin = if mcp { format!("mcp:{origin}") } else { origin };
                 self.inbox_add(origin, label, value, provider_hint, expires_at)
             }
+            Request::ExtensionSave {
+                origin,
+                label,
+                provider_hint,
+                expires_at,
+                secret,
+            } => {
+                self.extension_save(origin, label, provider_hint, expires_at, secret)
+                    .await
+            }
             Request::InboxAccept { id, draft } => self.inbox_accept(id, draft).await,
             Request::InboxReject { id } => match self.inbox.remove(id) {
                 Ok(true) => Response::Ok,
@@ -1443,6 +1636,18 @@ pub async fn run(
         r = server.serve(daemon) => r,
         _ = tokio::signal::ctrl_c() => Ok(()),
     }
+}
+
+/// The tag `site:<hostname>` for an http(s) origin. Other origins give `None`.
+fn site_tag(origin: &str) -> Option<String> {
+    let rest = origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"))?;
+    let host = rest
+        .split(['/', ':', '?', '#'])
+        .next()?
+        .to_ascii_lowercase();
+    (!host.is_empty()).then(|| format!("site:{host}"))
 }
 
 #[cfg(test)]
@@ -1718,6 +1923,194 @@ mod tests {
         let (t, b) = describe_event(&ev).unwrap();
         assert!(t.contains("failed") && b == "boom");
         assert!(describe_event(&EngineEvent::Locked).is_none());
+    }
+
+    struct FakeProvider {
+        verify_ok: bool,
+    }
+
+    #[async_trait]
+    impl warden_core::Provider for FakeProvider {
+        fn class(&self) -> warden_core::RotationClass {
+            warden_core::RotationClass::Overlap
+        }
+        fn capabilities(&self) -> warden_core::ProviderCaps {
+            warden_core::ProviderCaps {
+                self_rotate: true,
+                create_derived: false,
+                revoke: true,
+                naming: true,
+            }
+        }
+        async fn verify(&self, _: &SecretValue) -> Result<warden_core::TokenInfo> {
+            if self.verify_ok {
+                Ok(warden_core::TokenInfo {
+                    provider_token_id: "tok-42".into(),
+                    expires_at: Some(
+                        chrono::TimeZone::with_ymd_and_hms(&Utc, 2027, 1, 2, 0, 0, 0).unwrap(),
+                    ),
+                    scopes: vec![],
+                })
+            } else {
+                Err(WardenError::ProviderAuth("401".into()))
+            }
+        }
+        async fn rotate_self(
+            &self,
+            _: &SecretValue,
+            _: &warden_core::RotateRequest,
+        ) -> Result<warden_core::IssuedToken> {
+            Err(WardenError::ProviderUnsupported("rotate".into()))
+        }
+        async fn create_derived(
+            &self,
+            _: &SecretValue,
+            _: &warden_core::CreateRequest,
+        ) -> Result<warden_core::IssuedToken> {
+            Err(WardenError::ProviderUnsupported("create".into()))
+        }
+        async fn revoke(&self, _: &SecretValue, _: &str) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A daemon whose provider factory records the configs and uses `FakeProvider`.
+    async fn save_daemon(
+        dir: &std::path::Path,
+        verify_ok: bool,
+    ) -> (Daemon, Arc<Mutex<Vec<serde_json::Value>>>) {
+        let mut d = quick_daemon(dir).await;
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let s2 = Arc::clone(&seen);
+        d.providers = Arc::new(move |r: &ProviderRef| {
+            lock(&s2).push(r.config.clone());
+            Ok(Box::new(FakeProvider { verify_ok }) as Box<dyn warden_core::Provider>)
+        });
+        (d, seen)
+    }
+
+    async fn save(d: &Daemon, origin: &str, hint: &str) -> Response {
+        d.extension_save(
+            origin.into(),
+            "My Token".into(),
+            Some(hint.into()),
+            None,
+            SecretValue::new("glpat-FAKE0000000000000000"),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn extension_save_adds_a_verified_item_with_unique_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let (d, seen) = save_daemon(dir.path(), true).await;
+        let r = save(&d, "https://gitlab.example.com", "gitlab").await;
+        let Response::ExtensionSaved {
+            name,
+            provider,
+            item: Some(id),
+            inbox: None,
+        } = r
+        else {
+            panic!("{r:?}");
+        };
+        assert_eq!((name.as_str(), provider.as_str()), ("My Token", "gitlab"));
+        assert_eq!(
+            lock(&seen)[0],
+            serde_json::json!({"base_url": "https://gitlab.example.com/api/v4"})
+        );
+        {
+            let u = d.require().ok().unwrap();
+            let v = lock(&u.vault);
+            let it = v.get(&id).unwrap();
+            assert_eq!(it.provider_token_id.as_deref(), Some("tok-42"));
+            assert_eq!(it.tags, vec!["site:gitlab.example.com".to_string()]);
+            assert!(it.policy.auto_rotate);
+            assert_eq!(
+                it.expires_at.unwrap().format("%Y-%m-%d").to_string(),
+                "2027-01-02"
+            );
+        }
+        // The same label gets a number. gitlab.com keeps the default config.
+        let r = save(&d, "https://gitlab.com", "gitlab").await;
+        let Response::ExtensionSaved { name, .. } = r else {
+            panic!("{r:?}");
+        };
+        assert_eq!(name, "My Token-2");
+        assert_eq!(lock(&seen)[1], serde_json::json!({}));
+        assert!(
+            !serde_json::to_string(
+                &warden_ipc::response_to_value(&Response::ExtensionSaved {
+                    name,
+                    provider: "gitlab".into(),
+                    item: None,
+                    inbox: None
+                })
+                .unwrap()
+            )
+            .unwrap()
+            .contains("FAKE")
+        );
+    }
+
+    #[tokio::test]
+    async fn extension_save_falls_back_to_the_inbox_when_the_check_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let (d, _) = save_daemon(dir.path(), false).await;
+        let r = save(&d, "https://gitlab.example.com", "gitlab").await;
+        let Response::ExtensionSaved {
+            item: None,
+            inbox: Some(_),
+            provider,
+            ..
+        } = r
+        else {
+            panic!("{r:?}");
+        };
+        assert_eq!(provider, "gitlab");
+        assert_eq!(d.inbox.count(), 1);
+        let u = d.require().ok().unwrap();
+        assert!(lock(&u.vault).items().is_empty());
+    }
+
+    #[tokio::test]
+    async fn extension_save_unknown_hint_is_manual_without_a_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let (d, seen) = save_daemon(dir.path(), false).await;
+        let r = save(&d, "https://example.com", "other").await;
+        let Response::ExtensionSaved {
+            item: Some(id),
+            provider,
+            ..
+        } = r
+        else {
+            panic!("{r:?}");
+        };
+        assert_eq!(provider, "manual");
+        assert!(lock(&seen).is_empty());
+        let u = d.require().ok().unwrap();
+        assert!(!lock(&u.vault).get(&id).unwrap().policy.auto_rotate);
+    }
+
+    #[test]
+    fn hints_map_to_providers() {
+        assert_eq!(
+            provider_kind_from_hint(Some("GitLab")),
+            ProviderKind::GitLab
+        );
+        assert_eq!(
+            provider_kind_from_hint(Some("aws-iam")),
+            ProviderKind::AwsIam
+        );
+        assert_eq!(
+            provider_kind_from_hint(Some("cloudflare")),
+            ProviderKind::Cloudflare
+        );
+        assert_eq!(
+            provider_kind_from_hint(Some("openai")),
+            ProviderKind::OpenAi
+        );
+        assert_eq!(provider_kind_from_hint(None), ProviderKind::Manual);
     }
 
     #[test]

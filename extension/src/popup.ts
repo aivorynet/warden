@@ -1,14 +1,22 @@
 // Popup. The token value stays in this module's memory and goes only to the native host.
 
 import { collectPageText } from "./collect.js";
-import { defaultLabel, detectTokens, maskPair, maskValue, type Candidate, type Provider } from "./detect.js";
-import { ago, originOf, sendToHost, type InboxAdd } from "./host.js";
+import { defaultLabel, detectTokens, preferKnown, maskPair, maskValue, type Candidate, type Provider } from "./detect.js";
+import { ago, originOf, sendToHost, type HostReply, type InboxAdd } from "./host.js";
 import type { Pending } from "./background.js";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
 let origin: string | null = null;
 let current: Candidate | null = null;
+let offline = false;
+
+/** Show or hide the warning for an unreachable Warden. Save stays off while it shows. */
+function setOffline(v: boolean): void {
+  offline = v;
+  $("offline").hidden = !v;
+  ($("send") as HTMLButtonElement).disabled = v;
+}
 
 function setMsg(text: string, error = false): void {
   const m = $("msg");
@@ -23,15 +31,16 @@ function mask(c: Candidate): string {
 function select(c: Candidate): void {
   current = c;
   $("masked").textContent = mask(c);
-  ($("label") as HTMLInputElement).value = defaultLabel(c.provider);
+  ($("label") as HTMLInputElement).value = defaultLabel(c.provider, origin ? new URL(origin).hostname : undefined);
   ($("provider") as HTMLSelectElement).value = c.provider satisfies Provider;
   $("form").hidden = false;
-  document.querySelectorAll<HTMLElement>(".cand").forEach((b) => {
-    b.setAttribute("aria-pressed", String(b.dataset.value === mask(c)));
+  document.querySelectorAll<HTMLInputElement>('input[name="cand"]').forEach((r) => {
+    r.checked = r.value === mask(c);
   });
 }
 
-function showCandidates(cands: Candidate[]): void {
+function showCandidates(all: Candidate[]): void {
+  const cands = preferKnown(all);
   const box = $("cands");
   box.replaceChildren();
   $("form").hidden = true;
@@ -44,20 +53,25 @@ function showCandidates(cands: Candidate[]): void {
   setMsg(`${cands.length} possible ${cands.length === 1 ? "token" : "tokens"} found.`);
   box.hidden = cands.length === 1;
   for (const c of cands) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "cand";
-    b.dataset.value = mask(c);
+    const l = document.createElement("label");
+    l.className = "cand";
+    const r = document.createElement("input");
+    r.type = "radio";
+    r.name = "cand";
+    r.value = mask(c);
+    r.addEventListener("change", () => select(c));
+    const t = document.createElement("span");
+    t.className = "ct";
     const v = document.createElement("span");
     v.className = "mono";
     v.textContent = mask(c);
     const k = document.createElement("span");
     k.textContent = c.kind;
-    b.append(v, k);
-    b.addEventListener("click", () => select(c));
-    box.append(b);
+    t.append(v, k);
+    l.append(r, t);
+    box.append(l);
   }
-  if (cands.length === 1 && cands[0]) select(cands[0]);
+  if (cands[0]) select(cands[0]);
 }
 
 async function scan(): Promise<void> {
@@ -83,7 +97,7 @@ async function scan(): Promise<void> {
 
 async function send(ev: SubmitEvent): Promise<void> {
   ev.preventDefault();
-  if (!current || !origin) return;
+  if (!current || !origin || offline) return;
   const btn = $("send") as HTMLButtonElement;
   btn.disabled = true;
   const expires = ($("expires") as HTMLInputElement).value;
@@ -96,16 +110,26 @@ async function send(ev: SubmitEvent): Promise<void> {
     ...(expires ? { expires_at: `${expires}T00:00:00Z` } : {}),
   };
   const reply = await sendToHost(msg);
-  btn.disabled = false;
-  if (reply.type === "inbox_added") {
+  btn.disabled = offline;
+  if (reply.type === "error" && reply.code === "unavailable") setOffline(true);
+  if (reply.type === "inbox_added" || reply.type === "extension_saved") {
     current = null;
     $("form").hidden = true;
     $("cands").replaceChildren();
-    setMsg("Sent. Confirm it in the Warden app.");
+    setMsg(savedMessage(reply));
     await refreshInbox();
   } else if (reply.type === "error") {
-    setMsg(reply.message, true);
+    if (reply.code !== "unavailable") setMsg(reply.message, true);
   }
+}
+
+/** Text for the result of a save. An older daemon answers `inbox_added`. */
+export function savedMessage(reply: HostReply): string {
+  if (reply.type === "extension_saved") {
+    if (reply.item) return `Saved to Warden as ${reply.name}`;
+    return `Sent to the Warden Inbox (could not check it with ${reply.provider})`;
+  }
+  return "Sent. Confirm it in the Warden app.";
 }
 
 async function refreshInbox(): Promise<void> {
@@ -113,6 +137,7 @@ async function refreshInbox(): Promise<void> {
   const status = $("status");
   const reply = await sendToHost({ type: "inbox_list" });
   list.replaceChildren();
+  setOffline(reply.type === "error" && reply.code === "unavailable");
   if (reply.type === "inbox") {
     status.textContent = "connected";
     status.className = "status ok";

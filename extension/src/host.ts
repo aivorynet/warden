@@ -20,6 +20,7 @@ export interface InboxEntry {
 
 export type HostReply =
   | { type: "inbox_added"; id: string }
+  | { type: "extension_saved"; name: string; provider: string; item: string | null; inbox: string | null }
   | { type: "inbox"; inbox: InboxEntry[] }
   | { type: "error"; code: string; message: string };
 

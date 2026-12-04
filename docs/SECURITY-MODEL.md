@@ -61,7 +61,8 @@ The daemon listens on a local endpoint. There is no network port and no HTTP.
   - `full`: CLI and desktop app.
   - `mcp`: use secrets through the proxy, read metadata, request a rotation.
   - `mcp-admin`: also change a policy.
-  - `inbox`: the native host. It can write to the inbox and nothing else.
+  - `inbox` + `extension_add`: the native host. It can write to the inbox, and it can add a token that the
+    user saves in the extension popup (`ExtensionSave`). It cannot read a token value.
 - The server checks the capability for every request. A request that the capability does not allow gets `forbidden`.
 - You can pair and unpair clients. `awd pair <name> --cap <cap>` shows the token once.
 
@@ -96,7 +97,9 @@ See [crates/warden-mcp/README.md](../crates/warden-mcp/README.md) for the full l
 - It captures only on a user click and has no host permissions (`activeTab` only).
 - The origin comes from the browser, not from page content. For a selection in an iframe it is the frame URL.
 - The value goes only to the native host `net.aivory.warden`. The host manifest lists one allowed origin, the pinned extension id.
-- Captures land in a pending inbox. You accept or reject each one in the app or with `awd inbox`.
+- When you click Save in the popup, the daemon checks the token with its provider (token id and end date) and adds it
+  to the vault. Your click is the confirmation. If the check fails, the token goes to the inbox.
+- Tokens from AI agents (MCP `save_secret`) always land in the inbox. You accept or reject each one.
 
 ## What we do not promise
 

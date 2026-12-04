@@ -47,17 +47,19 @@ const KNOWN_PREFIXES = ["glpat-", "sk-admin-", "sk-proj-", "sk-svcacct-", "sk-",
 export function maskValue(value: string): string {
   if (value.length < 12) return "•".repeat(Math.max(value.length, 4));
   const prefix = KNOWN_PREFIXES.find((p) => value.startsWith(p) && value.length >= p.length + 8) ?? "";
-  const middle = value.length - prefix.length - 4;
-  return `${prefix}${"•".repeat(Math.min(middle, 16))}${value.slice(-4)}`;
+  // Show 4 characters after the prefix when 16 or more remain, so the user can match both ends.
+  const head = value.length - prefix.length >= 16 ? value.slice(0, prefix.length + 4) : prefix;
+  const middle = value.length - head.length - 4;
+  return `${head}${"•".repeat(Math.min(middle, 12))}${value.slice(-4)}`;
 }
 
-/** Mask an AWS pair "ACCESS:SECRET". Show the access key prefix and the last 4 of the secret. */
+/** Mask an AWS pair "ACCESS:SECRET". Show both ends of the key ID and 4 characters at each end of the secret. */
 export function maskPair(value: string): string {
   const i = value.indexOf(":");
   if (i < 0) return maskValue(value);
   const id = value.slice(0, i);
   const secret = value.slice(i + 1);
-  return `${id.slice(0, 4)}••••••••:${"•".repeat(12)}${secret.slice(-4)}`;
+  return `${id.slice(0, 8)}••••${id.slice(-4)}:${secret.slice(0, 4)}${"•".repeat(8)}${secret.slice(-4)}`;
 }
 
 function classes(s: string): number {
@@ -149,7 +151,28 @@ export function detectSelection(selection: string, hostname: string): Candidate[
   return [];
 }
 
-/** Default item name from a provider hint. */
-export function defaultLabel(provider: Provider): string {
-  return provider === "other" ? "token" : `${provider}-token`;
+const TWO_PART_SLD = new Set(["co", "com", "org", "net", "gov", "ac", "edu"]);
+
+/** The registrable label of a hostname: "id.atlassian.com" gives "atlassian", "a.b.co.uk" gives "b". */
+export function siteLabel(hostname: string): string | null {
+  const parts = hostname.toLowerCase().replace(/\.$/, "").split(".").filter(Boolean);
+  if (parts.length < 2 || /^\d+(\.\d+){3}$/.test(hostname)) return parts.length === 1 && parts[0] ? parts[0] : null;
+  const tld = parts[parts.length - 1] ?? "";
+  const sld = parts[parts.length - 2] ?? "";
+  const twoPart = tld.length === 2 && TWO_PART_SLD.has(sld) && parts.length >= 3;
+  const label = twoPart ? parts[parts.length - 3] : sld;
+  return label ? label.replace(/[^a-z0-9-]/g, "") || null : null;
+}
+
+/** Default item name. A known provider names it. Otherwise the site does. */
+export function defaultLabel(provider: Provider, hostname?: string): string {
+  if (provider !== "other") return `${provider}-token`;
+  const site = hostname ? siteLabel(hostname) : null;
+  return site ? `${site}-token` : "token";
+}
+
+/** Keep only the candidates with a known format. Keep all of them when none has one. */
+export function preferKnown(cands: Candidate[]): Candidate[] {
+  const known = cands.filter((c) => c.kind !== "High-entropy string");
+  return known.length > 0 ? known : cands;
 }

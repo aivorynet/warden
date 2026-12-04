@@ -222,3 +222,15 @@ NEXT: Paul tests a local build (new daemon + app) or the next Store release; the
   manifest C:\Users\pp\AppData\Local\Packages\AIVoryInc.AIVoryWarden_prx0hbp2bnamt\LocalState\native-host\net.aivory.warden.json).
   Restore: reg add both keys; Store alias `aivory-warden.exe mcp-setup` for claude-desktop + claude-code;
   `awd lock --forget` in the test home; delete the test home; check HKCU Run AivoryWarden = conhost + Store alias.
+- 2026.11.5 (923c53b, tag pushed GitLab + GitHub): MSIX uploaded, Store submission 3 IN CERTIFICATION (2026-12-03).
+- WEBSITE TEST (2026-12-03/04, test vault, Paul logged in): Cloudflare rotate PASS (old 401); AWS IAM rotate PASS
+  after fix (provider accepted only JSON; extension stores `<key id>:<secret>`); GitLab self-hosted direct save +
+  rotate PASS (id 125 -> 126, old 401); GitHub, Atlassian, Hetzner manual reminder PASS.
+- 2026.11.6: extension Save adds to the vault directly (Capability::ExtensionAdd, Request::ExtensionSave; provider
+  check sets token id + real expiry; self-hosted GitLab base_url from origin; check failure -> inbox; MCP save_secret
+  still inbox). Pairing upgraded on `extension install`. Popup: "Warden is not running" warning, known-format token
+  preferred and auto-selected, radio rows, mask shows first 4 + last 4, name from site (atlassian-token). Item tag
+  site:<host>, shown as "Site" link. App polls status every 5 s and refreshes on a new token. No OS notification
+  (needs tauri-plugin-notification; not added).
+- TEST CLEANUP STILL OPEN: delete test tokens on GitLab (aivw_websitetest_20261203 + _20261204), Cloudflare,
+  GitHub, Atlassian, Hetzner (2 in project Scipio), AWS IAM user aivw-websitetest (2 keys, inline policy).

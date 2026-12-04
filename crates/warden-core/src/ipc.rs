@@ -24,6 +24,8 @@ pub enum Capability {
     McpAdmin,
     /// Native messaging host: add to the inbox only.
     InboxWrite,
+    /// Native messaging host: `InboxWrite` plus `ExtensionSave` (the user confirmed in the popup).
+    ExtensionAdd,
 }
 
 impl Capability {
@@ -40,6 +42,7 @@ impl Capability {
                 Capability::McpUse.allows(req) || matches!(req, UpdatePolicy { .. })
             }
             Capability::InboxWrite => matches!(req, InboxAdd { .. } | InboxList),
+            Capability::ExtensionAdd => matches!(req, ExtensionSave { .. }),
         }
     }
 }
@@ -322,6 +325,25 @@ pub enum Request {
         #[serde(default)]
         expires_at: Option<DateTime<Utc>>,
     },
+    /// Save a token that the user confirmed in the browser extension popup.
+    ///
+    /// The daemon checks the token with the provider and adds the item. When the check
+    /// fails, it adds an inbox entry instead. Only `Capability::ExtensionAdd` may send this.
+    ExtensionSave {
+        /// Origin of the page.
+        origin: String,
+        /// Label.
+        label: String,
+        /// Provider guess from the page (for example `gitlab`).
+        #[serde(default)]
+        provider_hint: Option<String>,
+        /// End date that the user entered.
+        #[serde(default)]
+        expires_at: Option<DateTime<Utc>>,
+        /// The captured value.
+        #[serde(serialize_with = "expose::serialize")]
+        secret: SecretValue,
+    },
     /// Accept an inbox entry as a new item.
     InboxAccept {
         /// Entry id.
@@ -429,6 +451,19 @@ pub enum Response {
         /// Id of the new entry.
         id: InboxId,
     },
+    /// Result of `ExtensionSave`. Never holds the secret.
+    ExtensionSaved {
+        /// Item name, or the label of the inbox entry.
+        name: String,
+        /// Provider that the daemon used (`gitlab`, `manual`, ...).
+        provider: String,
+        /// Id of the new item. `None` when the daemon added an inbox entry instead.
+        #[serde(default)]
+        item: Option<ItemId>,
+        /// Id of the inbox entry. `None` when the daemon added an item.
+        #[serde(default)]
+        inbox: Option<InboxId>,
+    },
     /// A client was paired. The token is the only secret that a response carries.
     Paired {
         /// Granted capabilities.
@@ -506,6 +541,18 @@ mod tests {
         };
         assert!(Capability::InboxWrite.allows(&add));
         assert!(!Capability::InboxWrite.allows(&Request::ListItems));
+        let save = Request::ExtensionSave {
+            origin: "o".into(),
+            label: "l".into(),
+            provider_hint: None,
+            expires_at: None,
+            secret: SecretValue::new("v"),
+        };
+        assert!(Capability::ExtensionAdd.allows(&save));
+        assert!(!Capability::ExtensionAdd.allows(&add));
+        assert!(!Capability::InboxWrite.allows(&save));
+        assert!(!Capability::McpAdmin.allows(&save));
+        assert!(!Capability::ExtensionAdd.allows(&Request::ListItems));
         assert!(!Capability::McpUse.allows(&Request::Lock));
         assert!(!Capability::McpUse.allows(&Request::DeleteItem {
             item: ItemId::new()
@@ -529,6 +576,7 @@ mod tests {
             Capability::McpUse,
             Capability::McpAdmin,
             Capability::InboxWrite,
+            Capability::ExtensionAdd,
         ] {
             assert!(!cap.allows(&Request::ListClients));
             assert!(!cap.allows(&Request::ListDevices));
@@ -549,6 +597,7 @@ mod tests {
             Capability::McpUse,
             Capability::McpAdmin,
             Capability::InboxWrite,
+            Capability::ExtensionAdd,
         ] {
             assert!(!cap.allows(&handover));
         }

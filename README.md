@@ -47,8 +47,8 @@ used them on a real desktop yet. Website: [aivory.net/warden](https://aivory.net
 - **Lets agents use, never read.** An agent calls an API through MCP. Warden adds the token, sends
   the request only to the hosts you allow, and removes the token from the answer.
 - **Runs a command with a token:** `awd exec <name> -- <command>`.
-- **Saves from the browser.** The "Save to Warden" extension sends a token from a provider page to
-  your inbox. You confirm each one.
+- **Saves from the browser.** The "Save to Warden" extension saves a token from a provider page in
+  one click. Warden checks it with the provider and stores the site with it.
 - **Stays quiet.** One note when something needs you, at most once a week per problem.
 
 ## Install

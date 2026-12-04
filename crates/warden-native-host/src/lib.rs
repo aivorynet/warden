@@ -5,10 +5,13 @@
 //!
 //! The host accepts only two message types and refuses everything else:
 //!
-//! - `inbox_add` becomes `Request::InboxAdd`.
+//! - `inbox_add` becomes `Request::InboxAdd`. When the pairing also holds
+//!   `Capability::ExtensionAdd`, it becomes `Request::ExtensionSave` and the daemon adds the
+//!   item directly.
 //! - `inbox_list` becomes `Request::InboxList`.
 //!
-//! The host connects to the daemon with a pairing token that holds only `Capability::InboxWrite`.
+//! The host connects to the daemon with a pairing token that holds `Capability::InboxWrite` and, since 2026.12,
+//! `Capability::ExtensionAdd`.
 //! It never returns a secret value to the browser.
 
 mod frame;
@@ -46,12 +49,19 @@ pub enum HostError {
 pub trait Upstream: Send {
     /// Send one request and return the response.
     async fn call(&mut self, req: Request) -> warden_core::Result<Response>;
+    /// True when the pairing holds `Capability::ExtensionAdd`. The default is false.
+    fn can_extension_save(&self) -> bool {
+        false
+    }
 }
 
 #[async_trait]
 impl Upstream for Client {
     async fn call(&mut self, req: Request) -> warden_core::Result<Response> {
         Client::call(self, req).await
+    }
+    fn can_extension_save(&self) -> bool {
+        self.capabilities().contains(&Capability::ExtensionAdd)
     }
 }
 
@@ -63,7 +73,7 @@ pub fn read_token(path: &Path) -> std::io::Result<String> {
 /// Connect to the daemon with the token in `token_path`.
 ///
 /// `socket` is `None` for the per-user default endpoint. The function refuses a token
-/// that holds more than `Capability::InboxWrite`.
+/// that holds a capability other than `InboxWrite` and `ExtensionAdd`, or no `InboxWrite`.
 pub async fn connect_with_token(
     socket: Option<PathBuf>,
     token_path: PathBuf,
@@ -71,9 +81,13 @@ pub async fn connect_with_token(
     let token = read_token(&token_path)
         .map_err(|e| warden_core::WardenError::Ipc(format!("cannot read token file: {e}")))?;
     let client = Client::connect(socket.as_deref(), Some(&token)).await?;
-    if client.capabilities() != [Capability::InboxWrite] {
+    let caps = client.capabilities();
+    let only_host_caps = caps
+        .iter()
+        .all(|c| matches!(c, Capability::InboxWrite | Capability::ExtensionAdd));
+    if !only_host_caps || !caps.contains(&Capability::InboxWrite) {
         return Err(warden_core::WardenError::Ipc(
-            "token holds more than the inbox_write capability".into(),
+            "token holds more than the native host capabilities".into(),
         ));
     }
     Ok(client)
@@ -130,10 +144,11 @@ fn to_request(msg: &Value) -> Result<Request, Value> {
 /// Convert a daemon response to the JSON that the browser sees.
 fn from_response(resp: &Response) -> Value {
     match resp {
-        Response::Inbox { .. } | Response::InboxAdded { .. } | Response::Error { .. } => {
-            warden_ipc::response_to_value(resp)
-                .unwrap_or_else(|_| error_value("internal", "cannot encode response"))
-        }
+        Response::Inbox { .. }
+        | Response::InboxAdded { .. }
+        | Response::ExtensionSaved { .. }
+        | Response::Error { .. } => warden_ipc::response_to_value(resp)
+            .unwrap_or_else(|_| error_value("internal", "cannot encode response")),
         _ => error_value("internal", "unexpected daemon response"),
     }
 }
@@ -188,6 +203,22 @@ where
     }
     let Some(conn) = upstream.as_mut() else {
         return error_value("unavailable", "Warden daemon is not reachable");
+    };
+    let req = match req {
+        Request::InboxAdd {
+            origin,
+            label,
+            value,
+            provider_hint,
+            expires_at,
+        } if conn.can_extension_save() => Request::ExtensionSave {
+            origin,
+            label,
+            provider_hint,
+            expires_at,
+            secret: value,
+        },
+        other => other,
     };
     match conn.call(req).await {
         Ok(resp) => from_response(&resp),

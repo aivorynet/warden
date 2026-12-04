@@ -159,6 +159,7 @@ async function detailPane(root: HTMLElement, sum: Summary): Promise<Child[]> {
     for (const [v, text] of options) el.append(h("option", { value: v, selected: v === value }, text));
     return el;
   };
+  const site = it.tags.find((t) => t.startsWith("site:"))?.slice(5) ?? null;
   const fact = (k: string, ...v: (Node | string)[]) => h("div", { class: "fact" }, h("span", { class: "k" }, k), ...v);
   const txt = (cls: string, t: string) => h("span", { class: cls }, t);
   const nextFact = st === "FAILED"
@@ -179,6 +180,8 @@ async function detailPane(root: HTMLElement, sum: Summary): Promise<Child[]> {
           h("span", { class: "acts" }, retryBtn(id, it.name, again), h("a", { href: "#audit" }, "Open the audit log")))
       : null,
     h("div", { class: "facts" }, nextFact, fact("LAST ROTATED", txt("v", it.rotated_at ? fmtDate(it.rotated_at) : "never"), txt("s", `${relTime(it.rotated_at)}`.replace("no end date", ""))), fact("END DATE", txt("v", it.expires_at ? fmtDate(it.expires_at) : "none"), txt("s", it.expires_at ? relTime(it.expires_at) : ""))),
+    site ? h("div", { class: "line" }, h("span", { class: "tx" }, "Site"),
+      h("a", { class: "mono", href: `https://${site}`, onclick: (e: Event) => { e.preventDefault(); void openUrl(`https://${site}`); } }, site)) : null,
     sec("PLACES", String(it.sinks.length)),
     ...(it.sinks.length === 0 ? [h("p", { class: "hint pad" }, "No places yet. Warden writes each new value to a place.")] : []),
     ...it.sinks.map((s, i) => {
@@ -245,11 +248,19 @@ function inboxDetail(e: InboxEntry, more: number, reload: () => void): HTMLEleme
   const name = h("input", { value: slugify(e.label), "aria-label": "Name" });
   const prov = h("select", { "aria-label": "Provider" }, ...PROVIDERS.map((p) => h("option", { value: p.kind, selected: p.kind === hint }, p.label)));
   const ends = h("input", { type: "date", value: e.expires_at ? e.expires_at.slice(0, 10) : "", "aria-label": "End date" });
+  // A token captured on a self-hosted GitLab needs that server, not gitlab.com.
+  const selfHosted = /^https:\/\/[^/]+$/.test(e.origin) && !/^https:\/\/(www\.)?gitlab\.com$/.test(e.origin);
+  const server = h("input", { value: selfHosted ? `${e.origin}/api/v4` : "https://gitlab.com/api/v4", "aria-label": "GitLab server" });
+  const serverRow = h("div", { class: "frow" }, h("span", { class: "fl" }, "Server"), h("span", { class: "fc" }, server));
+  const showServer = (): void => { serverRow.hidden = prov.value !== "gitlab"; };
+  prov.addEventListener("change", showServer);
+  showServer();
   const row = (label: string, ...ctl: (Node | string)[]) => h("div", { class: "frow" }, h("span", { class: "fl" }, label), h("span", { class: "fc" }, ...ctl));
   const form = h("form", { class: "review", onsubmit: (ev: Event) => ev.preventDefault() },
     sec("REVIEW"),
     row("Name", name),
     row("Provider", prov),
+    serverRow,
     row("Value", h("span", {}, "Warden does not show the value.")),
     row("End date", ends),
     h("div", { class: "btnrow" },
@@ -259,7 +270,7 @@ function inboxDetail(e: InboxEntry, more: number, reload: () => void): HTMLEleme
             type: "inbox_accept",
             id: e.id,
             draft: {
-              name: name.value.trim(), slug: slugify(name.value), kind: { type: "admin" }, provider: { kind: prov.value, config: {} },
+              name: name.value.trim(), slug: slugify(name.value), kind: { type: "admin" }, provider: { kind: prov.value, config: prov.value === "gitlab" ? { base_url: server.value.trim() } : {} },
               expires_at: ends.value ? new Date(`${ends.value}T00:00:00Z`).toISOString() : null,
               policy: { auto_rotate: prov.value !== "manual", interval: null, lead_time: 3 * DAY, grace: DAY },
               sinks: [], mcp: { allowed_hosts: [], header_name: "Authorization", header_template: "Bearer {{secret}}", run_with_secret: false }, tags: [],

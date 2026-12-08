@@ -122,6 +122,9 @@ pub struct ItemSummary {
     pub name: String,
     /// Provider type.
     pub provider: crate::ProviderKind,
+    /// Provider id in the catalog (`ProviderRef.config.catalog`), if the item has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog: Option<String>,
     /// Admin or derived.
     pub kind: ItemKind,
     /// End date of the token.

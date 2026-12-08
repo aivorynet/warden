@@ -545,6 +545,7 @@ mod tests {
                         id: self.id,
                         name: "gitlab-ci".into(),
                         provider: ProviderKind::GitLab,
+                        catalog: None,
                         kind: ItemKind::Admin,
                         expires_at: None,
                         next_rotation: None,

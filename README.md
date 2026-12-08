@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>Your access tokens renew themselves.</b><br>
-  Warden rotates your GitLab, AWS, Cloudflare and OpenAI tokens on a schedule. AI agents use them and never see them.
+  Warden rotates your GitLab, AWS, Azure, Google Cloud, Cloudflare, OpenAI and OpenRouter tokens on a schedule. AI agents use them and never see them.
 </p>
 
 <p align="center">
@@ -40,8 +40,12 @@ used them on a real desktop yet. Website: [aivory.net/warden](https://aivory.net
 ## What it does
 
 - **Rotates on a schedule.** Every 30 days by default, or your own interval per token, and always
-  before the end date. GitLab, AWS IAM, Cloudflare, OpenAI, a custom command, or a reminder for a
-  token that has no API. Admin tokens rotate themselves too.
+  before the end date. GitLab, AWS IAM, Azure Entra app secrets, Google Cloud service account keys,
+  Cloudflare, OpenAI, OpenRouter, a custom command, or a reminder for a token that has no API
+  (GitHub, Anthropic, Gemini, Hugging Face, Mistral and more). Admin tokens rotate themselves too.
+- **One provider catalog.** [catalog/providers.yaml](catalog/providers.yaml) lists every site and the
+  API calls that rotate its tokens. `awd catalog update` or "Check for new providers" in the app
+  gets the newest list.
 - **Writes it where it is used.** dotenv, JSON, TOML and YAML keys, environment variables, and remote
   files over SSH. Atomic writes. Create, write, verify, then revoke: a failed place never breaks you.
 - **Lets agents use, never read.** An agent calls an API through MCP. Warden adds the token, sends
@@ -188,7 +192,7 @@ through" in the app or run `awd coffee --paid`. The coffee note never blocks a r
 ## Join in
 
 - **Found a bug?** [Open an issue](https://github.com/aivorynet/warden/issues/new?labels=bug). The steps to repeat it are perfect. Never paste a real token.
-- **Missing a provider?** [Ask for it](https://github.com/aivorynet/warden/issues/new?labels=provider). A link to the provider's token API helps.
+- **Missing a provider?** [Ask for it](https://github.com/aivorynet/warden/issues/new?labels=provider). A link to the provider's token API helps. Or add it to [catalog/providers.yaml](catalog/README.md) in a pull request.
 - **Want to code?** Pick an issue, or bring your own idea, and [open a pull request](https://github.com/aivorynet/warden/pulls). See [CONTRIBUTING.md](CONTRIBUTING.md).
 - **Like it?** [Buy me a coffee](#buy-me-a-coffee), give a star, or write a short review. It helps a lot.
 
@@ -199,7 +203,7 @@ through" in the app or run `awd coffee --paid`. The coffee note never blocks a r
 | `crates/aivory-warden` | The binary `aivory-warden` and alias `awd`: daemon, CLI, MCP, native host, service install |
 | `crates/warden-core` | Item model, policy, token naming, secret types, errors, wire types |
 | `crates/warden-vault` | Crypto, op log, merge, keychain cache, audit |
-| `crates/warden-providers` | GitLab, AWS IAM, Cloudflare, OpenAI, command, manual |
+| `crates/warden-providers` | GitLab, AWS IAM, Cloudflare, OpenAI, generic HTTP recipe, command, manual; catalog |
 | `crates/warden-sinks` | dotenv, JSON, TOML, YAML, env vars, SSH; atomic writes |
 | `crates/warden-engine` | Rotation state machine, journal, scheduler |
 | `crates/warden-ipc` | Unix socket / named pipe, peer checks, pairing |

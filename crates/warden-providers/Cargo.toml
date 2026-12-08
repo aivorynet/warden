@@ -18,6 +18,10 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 sha2 = "0.10"
 hmac = "0.12"
 hex = "0.4"
+base64 = "0.22"
+ring = "0.17"
+regex = "1"
+serde_yaml = "0.9"
 
 [dev-dependencies]
 wiremock = "0.6"

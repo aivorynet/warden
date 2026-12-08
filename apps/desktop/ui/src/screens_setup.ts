@@ -1,8 +1,9 @@
 /** Add wizard and settings. */
 import { h, replace, type Child } from "./dom.js";
-import { appPrefs, call, isTauri, listDevices, removeService, setAppPrefs, setOpenAtLogin, startService, quickUnlockInfo, listMcpClients, openUrl, unpairMcpClient } from "./api.js";
+import { appPrefs, call, isTauri, listDevices, removeService, setAppPrefs, setOpenAtLogin, startService, quickUnlockInfo, listMcpClients, openUrl, unpairMcpClient, providerCatalog, updateProviderCatalog } from "./api.js";
 import { chipGroup, focusId, inlineConfirm, placePicker, type PlaceType } from "./place.js";
-import { S, PROVIDERS, btn, errText, field, fmtDate, frame, listHead, listPane, providerLabel, sec, slugify, toast } from "./view.js";
+import { S, btn, errText, field, fmtDate, frame, listHead, listPane, sec, slugify, toast } from "./view.js";
+import { catalog, entryOf, providerFacts, providerLabel, providerPicker, providerRef, setCatalog } from "./providers.js";
 import { buyCoffee } from "./coffee.js";
 import { aiToolsList } from "./screens_connect.js";
 import { opts, sinkView } from "./screens_tokens.js";
@@ -10,9 +11,9 @@ import type { AppPrefs, Coffee, Device, McpClient, Settings, Sink, Summary } fro
 import { DAY } from "./types.js";
 
 const STEPS = ["THE PROVIDER", "THE TOKEN", "THE PLACES", "THE POLICY"];
-const TITLES = ["Which provider", "The admin token", "Where it goes", "How often"];
+const TITLES = ["Which provider", "The token", "Where it goes", "How often"];
 const LEADS = [
-  "Warden creates and rotates tokens at this provider.",
+  "Pick the site that issued the token. The word on the right says what Warden can do there.",
   "Warden keeps this admin token in the vault. It goes to the background service and nowhere else.",
   "Warden writes the new value to each place after each rotation, then reads it back.",
   "Warden rotates on this schedule. Agents use the token through Warden and never see it.",
@@ -21,14 +22,14 @@ const LEADS = [
 const withId = <T extends HTMLElement>(el: T, id: string): T => { el.setAttribute("data-id", id); return el; };
 
 type W = {
-  step: number; provider: string; name: string; token: string; ends: string; config: string; parent: string;
+  step: number; provider: string; name: string; token: string; ends: string; config: string; parent: string; fields: Record<string, string>;
   sinks: Sink[]; type: PlaceType; f: Record<string, string>;
   auto: boolean; interval: string; lead: number; hosts: string;
 };
 
 const sample = (): Partial<W> =>
   isTauri ? {} : {
-    provider: "git_lab", name: "gitlab-ci-deploy", token: "glpat-sample", ends: "2027-02-01", type: "SSH FILE",
+    provider: new URLSearchParams(location.search).get("provider") ?? "gitlab", name: "gitlab-ci-deploy", token: "glpat-sample", ends: "2027-02-01", type: "SSH FILE",
     f: { host: "build-01.example.org", user: "deploy", remote: "/etc/runner/config.toml", key: "runners.token", ssh: "~/.ssh/id_ed25519", known: "~/.ssh/known_hosts", format: "toml" },
     sinks: [{ type: "dotenv", path: "C:\\java\\workspace\\shop\\.env", key: "GITLAB_TOKEN" }],
   };
@@ -37,19 +38,26 @@ export async function wizard(root: HTMLElement, startStep = 1): Promise<void> {
   const admins = (await call<{ items: Summary[] }>({ type: "list_items" })).items.filter((s) => s.kind.type === "admin" && s.provider !== "manual");
   const settings = await call({ type: "get_settings" });
   const w: W = {
-    step: startStep, provider: "git_lab", name: "", token: "", ends: "", config: "", parent: "", sinks: [], type: ".ENV", f: {},
+    step: startStep, provider: "gitlab", name: "", token: "", ends: "", config: "", parent: "", fields: {}, sinks: [], type: ".ENV", f: {},
     auto: true, interval: "", lead: 3, hosts: "", ...(startStep > 1 ? sample() : {}),
   };
   const err = h("div", { class: "err", role: "alert" });
   const picker = placePicker({ type: w.type, f: w.f });
   const draw = () => {
     err.textContent = "";
-    const manual = w.provider === "manual";
-    const title = w.step === 2 && manual ? "The token" : TITLES[w.step - 1];
-    const lead = w.step === 2 && manual ? "Warden keeps this token in the vault and reminds you before it ends. A manual token has no provider to rotate it." : LEADS[w.step - 1];
+    const ent = entryOf(w.provider);
+    // Warden cannot make new tokens at this provider: no derived tokens, no rotation.
+    const manual = !ent || !(w.parent ? ent.derived_creates : ent.admin_rotates);
+    const title = TITLES[w.step - 1];
+    const lead = w.step === 2 && manual ? "Warden keeps this token in the vault and reminds you before it ends. It cannot make a new token at this provider." : LEADS[w.step - 1];
     const body = (): HTMLElement => {
       if (w.step === 1) {
-        return chipGroup("prov", "Provider", PROVIDERS.map((p) => [p.kind, p.label.toUpperCase()] as [string, string]), w.provider, (k) => { w.provider = k; draw(); });
+        const facts = h("div", {}, providerFacts(ent, (u) => void openUrl(u)));
+        return h("div", { class: "stack" }, providerPicker(w.provider, (k) => {
+          w.provider = k;
+          w.fields = {};
+          facts.replaceChildren(providerFacts(entryOf(k), (u) => void openUrl(u)) ?? "");
+        }), facts, catalogLine(draw));
       }
       if (w.step === 2) {
         return h(
@@ -57,10 +65,13 @@ export async function wizard(root: HTMLElement, startStep = 1): Promise<void> {
           { class: "grid2" },
           field("NAME", h("input", { value: w.name, placeholder: "gitlab-ci-deploy", oninput: (e: Event) => { w.name = (e.target as HTMLInputElement).value; } })),
           field("END DATE", h("input", { type: "date", value: w.ends, oninput: (e: Event) => { w.ends = (e.target as HTMLInputElement).value; } })),
-          field(manual ? "TOKEN VALUE" : "ADMIN TOKEN OR KEY", h("input", { type: "password", autocomplete: "off", value: w.token, oninput: (e: Event) => { w.token = (e.target as HTMLInputElement).value; } })),
+          field(ent?.multiline ? "JSON KEY FILE" : manual ? "TOKEN VALUE" : "ADMIN TOKEN OR KEY", ent?.multiline
+            ? h("textarea", { class: "secret", spellcheck: false, autocomplete: "off", value: w.token, placeholder: '{"type": "service_account", ...}', oninput: (e: Event) => { w.token = (e.target as HTMLTextAreaElement).value; } })
+            : h("input", { type: "password", autocomplete: "off", value: w.token, oninput: (e: Event) => { w.token = (e.target as HTMLInputElement).value; } })),
+          ...(ent?.fields ?? []).map((f) => field(`${f.label.toUpperCase()}${f.required ? "" : " (OPTIONAL)"}`, h("input", { value: w.fields[f.key] ?? "", placeholder: f.placeholder ?? "", spellcheck: false, oninput: (e: Event) => { w.fields[f.key] = (e.target as HTMLInputElement).value; } }))),
           ...(manual ? [] : [
             field("DERIVED FROM (OPTIONAL)", (() => { const s = h("select", { onchange: () => { w.parent = s.value; } }, h("option", { value: "" }, "none: this is an admin token"), ...admins.map((a) => h("option", { value: a.id, selected: a.id === w.parent }, a.name))); return s; })()),
-            field("PROVIDER CONFIG, JSON (OPTIONAL)", h("textarea", { placeholder: '{"base_url":"https://gitlab.example.org"}', spellcheck: false, value: w.config, oninput: (e: Event) => { w.config = (e.target as HTMLTextAreaElement).value; } })),
+            ...(ent && (ent.engine === "command" || ent.engine === "aws_iam") ? [field("PROVIDER CONFIG, JSON (OPTIONAL)", h("textarea", { placeholder: '{"base_url":"https://gitlab.example.org"}', spellcheck: false, value: w.config, oninput: (e: Event) => { w.config = (e.target as HTMLTextAreaElement).value; } }))] : []),
           ]),
         );
       }
@@ -68,7 +79,7 @@ export async function wizard(root: HTMLElement, startStep = 1): Promise<void> {
       return h(
         "div",
         { class: "grid2" },
-        h("label", { class: "check" }, h("input", { type: "checkbox", checked: w.auto, onchange: (e: Event) => { w.auto = (e.target as HTMLInputElement).checked; } }), "Rotate on its own"),
+        h("label", { class: "check" }, h("input", { type: "checkbox", checked: w.auto && !manual, disabled: manual, onchange: (e: Event) => { w.auto = (e.target as HTMLInputElement).checked; } }), "Rotate on its own"),
         h("span", {}),
         field("EVERY", (() => { const s = h("select", { onchange: () => { w.interval = s.value; } }, ...opts([7, 14, 30, 90], null, `default (${Math.round((settings["default_interval"] as number) / DAY)} d)`).map(([v, l]) => h("option", { value: v, selected: v === w.interval }, l))); return s; })()),
         field("BEFORE END DATE", (() => { const s = h("select", { onchange: () => { w.lead = Number(s.value); } }, ...opts([3, 7, 14], null, null).map(([v, l]) => h("option", { value: v, selected: v === String(w.lead) }, l))); return s; })()),
@@ -86,18 +97,19 @@ export async function wizard(root: HTMLElement, startStep = 1): Promise<void> {
     };
 
     const finish = async () => {
-      let config: unknown = {};
+      let config: Record<string, unknown> = {};
       if (w.config.trim()) {
-        try { config = JSON.parse(w.config); } catch { return void (err.textContent = "The provider config is not valid JSON."); }
+        try { config = JSON.parse(w.config) as Record<string, unknown>; } catch { return void (err.textContent = "The provider config is not valid JSON."); }
       }
+      if (!ent) return void (err.textContent = "Pick a provider.");
       const hosts = w.hosts.split(",").map((x) => x.trim()).filter(Boolean);
       try {
         await call({
           type: "add_item",
           draft: {
             name: w.name.trim(), slug: slugify(w.name), kind: w.parent && !manual ? { type: "derived", parent: w.parent } : { type: "admin" },
-            provider: { kind: w.provider, config }, expires_at: w.ends ? new Date(`${w.ends}T00:00:00Z`).toISOString() : null,
-            policy: { auto_rotate: w.auto && w.provider !== "manual", interval: w.interval ? Number(w.interval) * DAY : null, lead_time: w.lead * DAY, grace: DAY },
+            provider: providerRef(ent, w.fields, config), expires_at: w.ends ? new Date(`${w.ends}T00:00:00Z`).toISOString() : null,
+            policy: { auto_rotate: w.auto && !manual, interval: w.interval ? Number(w.interval) * DAY : null, lead_time: w.lead * DAY, grace: DAY },
             sinks: w.sinks, mcp: { allowed_hosts: hosts, header_name: "Authorization", header_template: "Bearer {{secret}}", run_with_secret: false }, tags: [],
           },
           secret: w.token,
@@ -114,6 +126,8 @@ export async function wizard(root: HTMLElement, startStep = 1): Promise<void> {
       if (w.step === 2) {
         if (!w.name.trim()) return void (err.textContent = "Give the token a name.");
         if (!w.token) return void (err.textContent = manual ? "Enter the token." : "Enter the admin token.");
+        const missing = ent?.fields.find((f) => f.required && !(w.fields[f.key] ?? "").trim());
+        if (missing) return void (err.textContent = `Enter the ${missing.label}.`);
       }
       if (w.step === 3 && picker.dirty()) {
         // The user typed a place and did not add it: add it now, or show why not.
@@ -150,6 +164,30 @@ export async function wizard(root: HTMLElement, startStep = 1): Promise<void> {
     );
   };
   draw();
+}
+
+/** "Providers from <date>" and a button that fetches the newest catalog. */
+function catalogLine(redraw: () => void): HTMLElement {
+  const msg = h("span", { class: "b" }, `Provider list from ${catalog().updated}.`);
+  const b = h("button", { type: "button", class: "link" }, "Check for new providers");
+  b.addEventListener("click", async () => {
+    b.disabled = true;
+    try {
+      const r = await updateProviderCatalog();
+      setCatalog(await providerCatalog());
+      if (r.old === r.new) {
+        msg.textContent = `Provider list from ${r.new} is current.`;
+        b.disabled = false;
+      } else {
+        toast("ok", "UPDATED", `Provider list from ${r.new}.`);
+        redraw();
+      }
+    } catch (e) {
+      msg.textContent = `Cannot fetch the provider list: ${errText(e)}`;
+      b.disabled = false;
+    }
+  });
+  return h("p", { class: "pv-cat" }, msg, " ", b);
 }
 
 // ----------------------------------------------------------------- settings

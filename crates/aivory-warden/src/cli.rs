@@ -17,6 +17,7 @@ use warden_core::{
 };
 use warden_engine::TOKEN_SECRET;
 use warden_ipc::Client;
+use warden_providers::catalog::{self, Catalog};
 use warden_vault::{KdfParams, OsSecretKeyStore, SecretKey, SecretKeyStore, Vault, keychain};
 
 /// Aivory Warden: rotate access tokens and use them without handling them.
@@ -137,6 +138,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: ExtensionCmd,
     },
+    /// List the provider catalog or fetch the newest one.
+    Catalog {
+        #[command(subcommand)]
+        cmd: Option<CatalogCmd>,
+    },
     /// Run the MCP server on stdio (agents start this).
     Mcp,
     /// Add the Warden MCP server to your AI tools (Claude, Codex, Gemini, Cursor and more).
@@ -215,9 +221,10 @@ struct ItemArgs {
     /// Short name for token names (default: the name in lower case).
     #[arg(long)]
     slug: Option<String>,
-    /// Provider.
-    #[arg(long, value_enum)]
-    provider: Option<ProviderArg>,
+    /// Provider id from the catalog (see `awd catalog list`), for example gitlab, aws,
+    /// azure-entra, openrouter or manual.
+    #[arg(long)]
+    provider: Option<String>,
     /// Provider configuration as JSON.
     #[arg(long, alias = "provider-config", conflicts_with = "config_file")]
     config: Option<String>,
@@ -262,44 +269,52 @@ struct ItemArgs {
     ssh_known_hosts: Option<PathBuf>,
 }
 
-#[derive(Debug, Clone, Copy, ValueEnum)]
-enum ProviderArg {
-    Gitlab,
-    AwsIam,
-    Cloudflare,
-    Openai,
-    Command,
-    Manual,
+/// Find a catalog entry by id. Old provider names (`aws-iam`) still work.
+fn catalog_entry<'a>(cat: &'a Catalog, id: &str) -> Option<&'a catalog::Entry> {
+    let id = id.trim().to_ascii_lowercase();
+    let id = match id.as_str() {
+        "aws-iam" | "aws_iam" => "aws",
+        "git_lab" => "gitlab",
+        "open_ai" => "openai",
+        other => other,
+    };
+    cat.find(id)
 }
 
-impl ProviderArg {
-    const ALL: [(&'static str, ProviderArg); 6] = [
-        ("gitlab", ProviderArg::Gitlab),
-        ("aws-iam", ProviderArg::AwsIam),
-        ("cloudflare", ProviderArg::Cloudflare),
-        ("openai", ProviderArg::Openai),
-        ("command", ProviderArg::Command),
-        ("manual", ProviderArg::Manual),
-    ];
+/// The catalog entry of an existing provider reference.
+fn entry_of<'a>(cat: &'a Catalog, p: &ProviderRef) -> Option<&'a catalog::Entry> {
+    p.config
+        .get("catalog")
+        .and_then(|v| v.as_str())
+        .and_then(|id| cat.find(id))
+        .or_else(|| {
+            let id = match p.kind {
+                ProviderKind::GitLab => "gitlab",
+                ProviderKind::AwsIam => "aws",
+                ProviderKind::Cloudflare => "cloudflare",
+                ProviderKind::OpenAi => "openai",
+                ProviderKind::Command => "command",
+                ProviderKind::Manual | ProviderKind::Http => "manual",
+            };
+            cat.find(id)
+        })
+}
 
-    fn kind(self) -> ProviderKind {
-        match self {
-            ProviderArg::Gitlab => ProviderKind::GitLab,
-            ProviderArg::AwsIam => ProviderKind::AwsIam,
-            ProviderArg::Cloudflare => ProviderKind::Cloudflare,
-            ProviderArg::Openai => ProviderKind::OpenAi,
-            ProviderArg::Command => ProviderKind::Command,
-            ProviderArg::Manual => ProviderKind::Manual,
-        }
-    }
-
-    fn from_hint(h: &str) -> Option<Self> {
-        let h = h.to_ascii_lowercase();
-        Self::ALL
-            .iter()
-            .find(|(n, _)| h.contains(n))
-            .map(|(_, p)| *p)
-    }
+#[derive(Debug, Subcommand)]
+enum CatalogCmd {
+    /// List the providers (the default).
+    List,
+    /// Show one provider: hosts, calls, documentation.
+    Show {
+        /// Provider id.
+        id: String,
+    },
+    /// Fetch the newest catalog. Existing tokens keep their recipe.
+    Update {
+        /// Catalog URL (https).
+        #[arg(long, default_value = catalog::UPDATE_URL)]
+        url: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -542,6 +557,7 @@ async fn run(ctx: &Ctx, cmd: Cmd) -> Code {
             service_cmd(cmd)
         }
         Cmd::Extension { cmd } => extension(ctx, cmd),
+        Cmd::Catalog { cmd } => catalog_cmd(ctx, cmd).await,
         Cmd::Mcp => mcp(ctx).await,
         Cmd::McpSetup(a) => mcp_setup(ctx, a),
         Cmd::Daemon { key_file } => {
@@ -681,6 +697,7 @@ fn provider_name(k: ProviderKind) -> &'static str {
         ProviderKind::OpenAi => "openai",
         ProviderKind::Command => "command",
         ProviderKind::Manual => "manual",
+        ProviderKind::Http => "http",
     }
 }
 
@@ -1207,8 +1224,9 @@ async fn build_draft(
     c: &mut Client,
     mut a: ItemArgs,
     hint_name: Option<String>,
-    hint_provider: Option<ProviderArg>,
+    hint_provider: Option<String>,
     hint_expires: Option<DateTime<Utc>>,
+    cat: &Catalog,
 ) -> Result<ItemDraft> {
     let tty = interactive();
     let parent_item = match &a.derived_from {
@@ -1226,23 +1244,26 @@ async fn build_draft(
         None if tty => ask("Name", None, false)?,
         None => return Err(cfg_err("missing --name")),
     };
-    let inherited = parent_item.as_ref().and_then(|p| {
-        ProviderArg::ALL
-            .iter()
-            .find(|(_, k)| k.kind() == p.provider.kind)
-            .map(|(_, k)| *k)
-    });
-    let provider = match a.provider.or(hint_provider).or(inherited) {
-        Some(p) => p,
+    let inherited = parent_item
+        .as_ref()
+        .and_then(|p| entry_of(cat, &p.provider))
+        .map(|e| e.id.clone());
+    let entry = match a.provider.take().or(hint_provider).or(inherited) {
+        Some(id) => catalog_entry(cat, &id)
+            .ok_or_else(|| cfg_err(format!("unknown provider `{id}` (see `awd catalog list`)")))?,
         None if tty => {
-            let names: Vec<&str> = ProviderArg::ALL.iter().map(|(n, _)| *n).collect();
+            let names: Vec<String> = cat
+                .providers
+                .iter()
+                .map(|e| format!("{} ({})", e.label, e.id))
+                .collect();
             let i = dialoguer::Select::new()
                 .with_prompt("Provider")
                 .items(&names)
                 .default(0)
                 .interact()
                 .map_err(|e| cfg_err(e.to_string()))?;
-            ProviderArg::ALL[i].1
+            &cat.providers[i]
         }
         None => return Err(cfg_err("missing --provider")),
     };
@@ -1250,7 +1271,13 @@ async fn build_draft(
     let config = match (&a.config, &a.config_file) {
         (Some(s), _) => serde_json::from_str(s)?,
         (None, Some(f)) => serde_json::from_slice(&std::fs::read(f)?)?,
-        (None, None) if tty && matches!(provider, ProviderArg::Command | ProviderArg::AwsIam) => {
+        (None, None)
+            if tty
+                && matches!(
+                    entry.engine,
+                    catalog::Engine::Command | catalog::Engine::AwsIam
+                ) =>
+        {
             let s = ask("Provider config as JSON (empty for none)", None, true)?;
             if s.trim().is_empty() {
                 serde_json::json!({})
@@ -1260,21 +1287,41 @@ async fn build_draft(
         }
         (None, None) => serde_json::json!({}),
     };
-    if !config.is_object() {
+    let serde_json::Value::Object(mut own) = config else {
         return Err(cfg_err("the provider config must be a JSON object"));
-    }
+    };
     // A derived token starts from the config of its admin token (base URL, region) and
     // adds its own keys (project id, scopes).
-    let config = match (&parent_item, config) {
-        (Some(p), serde_json::Value::Object(own))
-            if p.provider.kind == provider.kind() && p.provider.config.is_object() =>
-        {
-            let mut m = p.provider.config.as_object().cloned().unwrap_or_default();
-            m.extend(own);
-            serde_json::Value::Object(m)
+    if let Some(p) = &parent_item
+        && entry_of(cat, &p.provider).is_some_and(|e| e.id == entry.id)
+        && let Some(base) = p.provider.config.as_object()
+    {
+        let mut m = base.clone();
+        m.extend(own);
+        own = m;
+    }
+    // Ask for the catalog fields that are still empty.
+    for f in &entry.fields {
+        let empty = own
+            .get(&f.key)
+            .and_then(|v| v.as_str())
+            .is_none_or(|v| v.trim().is_empty());
+        if empty && tty && (f.required || parent_item.is_none()) {
+            let v = ask(&f.label, None, !f.required)?;
+            if !v.trim().is_empty() {
+                own.insert(f.key.clone(), serde_json::json!(v.trim()));
+            }
         }
-        (_, c) => c,
-    };
+    }
+    let mut provider = entry.provider_ref(&own)?;
+    // Keep the other config keys (scripts, user name, scopes). The catalog owns the recipe.
+    if let Some(m) = provider.config.as_object_mut() {
+        for (k, v) in own {
+            if k != "recipe" && k != "catalog" {
+                m.entry(k).or_insert(v);
+            }
+        }
+    }
     let expires_at = match &a.expires {
         Some(s) => Some(parse_expires(s)?),
         None if tty && hint_expires.is_none() => {
@@ -1320,16 +1367,74 @@ async fn build_draft(
         name,
         slug,
         kind,
-        provider: ProviderRef {
-            kind: provider.kind(),
-            config,
-        },
+        provider,
         expires_at,
         policy,
         sinks,
         mcp,
         tags: a.tags.clone(),
     })
+}
+
+fn level_word(l: catalog::Level) -> &'static str {
+    match l {
+        catalog::Level::Rotates => "rotates",
+        catalog::Level::Checks => "checks",
+        catalog::Level::Reminder => "reminder",
+    }
+}
+
+async fn catalog_cmd(ctx: &Ctx, cmd: Option<CatalogCmd>) -> Code {
+    let dir = &ctx.paths.config;
+    match cmd.unwrap_or(CatalogCmd::List) {
+        CatalogCmd::List => {
+            let cat = catalog::load(Some(dir));
+            println!(
+                "catalog {} ({} providers)",
+                cat.updated,
+                cat.providers.len()
+            );
+            for e in &cat.providers {
+                println!("{:<22} {:<9} {}", e.id, level_word(e.level()), e.label);
+            }
+        }
+        CatalogCmd::Show { id } => {
+            let cat = catalog::load(Some(dir));
+            let e = catalog_entry(&cat, &id)
+                .ok_or_else(|| cfg_err(format!("unknown provider `{id}`")))?;
+            println!("{} ({})", e.label, e.id);
+            println!("does:        {}", level_word(e.level()));
+            if let Some(p) = &e.token_page {
+                println!("token page:  {p}");
+            }
+            if let Some(r) = &e.http {
+                println!("sends to:    {}", r.hosts().join(", "));
+            }
+            for f in &e.fields {
+                let req = if f.required { " (required)" } else { "" };
+                println!("config:      {} - {}{req}", f.key, f.label);
+            }
+            for d in &e.docs {
+                println!("docs:        {d}");
+            }
+            if let Some(n) = &e.note {
+                println!("note:        {n}");
+            }
+        }
+        CatalogCmd::Update { url } => {
+            let (old, new, skipped) = catalog::update_cache(dir, &url).await?;
+            if old == new {
+                println!("catalog {old} is current");
+            } else {
+                let n = catalog::load(Some(dir)).providers.len();
+                println!("\u{2713} catalog {old} -> {new} ({n} providers)");
+            }
+            for s in &skipped {
+                eprintln!("skipped: {s}");
+            }
+        }
+    }
+    Ok(0)
 }
 
 fn read_secret_stdin() -> Result<SecretValue> {
@@ -1345,7 +1450,8 @@ fn read_secret_stdin() -> Result<SecretValue> {
 async fn add(ctx: &Ctx, a: AddArgs) -> Code {
     let mut c = connect(&ctx.paths).await?;
     let derived = a.item.derived_from.is_some();
-    let draft = build_draft(&mut c, a.item, None, None, None).await?;
+    let cat = catalog::load(Some(&ctx.paths.config));
+    let draft = build_draft(&mut c, a.item, None, None, None, &cat).await?;
     if derived {
         let name = draft.name.clone();
         return match call(&mut c, Request::CreateDerived { draft }).await? {
@@ -1608,16 +1714,27 @@ async fn inbox(ctx: &Ctx, cmd: Option<InboxCmd>) -> Code {
             println!("\u{2713} rejected {}", e.label);
         }
         Some(InboxCmd::Accept(a)) => {
+            let cat = catalog::load(Some(&ctx.paths.config));
             let AcceptArgs { id, item } = *a;
             let e = inbox_find(&mut c, &id).await?;
             // An agent wrote the hint of an `mcp:` entry. The user picks the provider then.
             let hint = if e.origin.starts_with("mcp:") {
                 None
             } else {
-                e.provider_hint.as_deref().and_then(ProviderArg::from_hint)
+                // An old or unknown hint gives the provider prompt.
+                e.provider_hint
+                    .clone()
+                    .filter(|h| catalog_entry(&cat, h).is_some())
             };
-            let draft =
-                build_draft(&mut c, item, Some(e.label.clone()), hint, e.expires_at).await?;
+            let draft = build_draft(
+                &mut c,
+                item,
+                Some(e.label.clone()),
+                hint,
+                e.expires_at,
+                &cat,
+            )
+            .await?;
             let name = draft.name.clone();
             match call(&mut c, Request::InboxAccept { id: e.id, draft }).await? {
                 Response::Added { item } => println!("\u{2713} added {name} ({item})"),

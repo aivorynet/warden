@@ -3,8 +3,9 @@ import { h, replace, type Child } from "./dom.js";
 import { call, openUrl } from "./api.js";
 import { inlineConfirm, placePicker } from "./place.js";
 import {
-  S, btn, days, errText, fmtDate, fmtDateTime, frame, listHead, listPane, moreMenu, providerLabel, PROVIDERS, relTime, sec, shortId, slugify, stampOf, stat, switchLine, toast,
+  S, btn, days, errText, fmtDate, fmtDateTime, frame, listHead, listPane, moreMenu, relTime, sec, shortId, slugify, stampOf, stat, switchLine, toast,
 } from "./view.js";
+import { catalog, entryOf, providerLabel, providerRef } from "./providers.js";
 import type { Audit, InboxEntry, Item, Policy, Sink, Summary } from "./types.js";
 import { DAY } from "./types.js";
 
@@ -44,13 +45,13 @@ export async function tokens(root: HTMLElement, sel?: string): Promise<void> {
   const ul = h("ul", { class: "rl", "aria-label": "Tokens" });
   const drawRows = () => {
     const q = tokenQuery.trim().toLowerCase();
-    const shown = items.filter((s) => !q || s.name.toLowerCase().includes(q) || providerLabel(s.provider).toLowerCase().includes(q) || s.provider.includes(q));
+    const shown = items.filter((s) => !q || s.name.toLowerCase().includes(q) || providerLabel(s.catalog, s.provider).toLowerCase().includes(q) || s.provider.includes(q));
     replace(
       ul,
       ...shown.map((s) => {
         const st = stampOf(s).name;
         return h("li", {}, h("a", { class: "it", href: `#detail/${s.id}`, "aria-current": s.id === cur?.id ? "true" : null },
-          h("span", { class: "main" }, h("span", { class: "nm" }, s.name), h("span", { class: "sb2" }, s.provider === "manual" ? "Manual \u00B7 reminder" : `${providerLabel(s.provider)} \u00B7 ${kindOf(s)}`)),
+          h("span", { class: "main" }, h("span", { class: "nm" }, s.name), h("span", { class: "sb2" }, s.status === "reminder" ? `${providerLabel(s.catalog, s.provider)} \u00B7 reminder` : `${providerLabel(s.catalog, s.provider)} \u00B7 ${kindOf(s)}`)),
           h("span", { class: "rt" }, stat(st), h("span", { class: "mn" }, nextText(s, st)))));
       }),
       shown.length === 0 && items.length > 0 ? h("li", { class: "none" }, "No token matches.") : null,
@@ -167,7 +168,7 @@ async function detailPane(root: HTMLElement, sum: Summary): Promise<Child[]> {
     : fact("NEXT ROTATION", nextEl, nextSub);
   return [
     h("div", { class: "top" },
-      h("span", { class: "crumb" }, `${shortId(id)} \u00B7 ${providerLabel(it.provider.kind).toUpperCase()} \u00B7 ${it.kind.type === "admin" ? "ADMIN" : "DERIVED"}`),
+      h("span", { class: "crumb" }, `${shortId(id)} \u00B7 ${providerLabel(it.provider.config["catalog"] as string | undefined, it.provider.kind).toUpperCase()} \u00B7 ${it.kind.type === "admin" ? "ADMIN" : "DERIVED"}`),
       st === "FAILED" ? null : rotate,
       moreMenu(inlineConfirm("Delete token", `Really delete ${it.name}? This cannot be undone.`, async () => { try { await call({ type: "delete_item", item: id }); S.go("tokens"); } catch (e) { toast("bad", "NOT DELETED", errText(e)); } }))),
     h("div", { class: "titlerow" }, h("h1", { class: "t", tabindex: -1 }, it.name), stat(st)),
@@ -242,37 +243,47 @@ export async function auditScreen(root: HTMLElement): Promise<void> {
 
 function inboxDetail(e: InboxEntry, more: number, reload: () => void): HTMLElement[] {
   // An agent wrote the hint of an `mcp:` entry, so the user picks the provider.
-  const hint = e.origin.startsWith("mcp:")
-    ? "manual"
-    : PROVIDERS.find((p) => p.hint === (e.provider_hint ?? "").toLowerCase())?.kind ?? "manual";
+  const hint = e.origin.startsWith("mcp:") ? "manual" : entryOf((e.provider_hint ?? "").toLowerCase())?.id ?? "manual";
   const name = h("input", { value: slugify(e.label), "aria-label": "Name" });
-  const prov = h("select", { "aria-label": "Provider" }, ...PROVIDERS.map((p) => h("option", { value: p.kind, selected: p.kind === hint }, p.label)));
+  const groups: [string, string][] = [["cloud", "Cloud"], ["code", "Code"], ["ai", "AI"], ["other", "Other"]];
+  const prov = h("select", { "aria-label": "Provider" }, ...groups.map(([g, t]) =>
+    h("optgroup", { label: t }, ...catalog().providers.filter((p) => p.group === g).map((p) => h("option", { value: p.id, selected: p.id === hint }, p.label)))));
   const ends = h("input", { type: "date", value: e.expires_at ? e.expires_at.slice(0, 10) : "", "aria-label": "End date" });
   // A token captured on a self-hosted GitLab needs that server, not gitlab.com.
   const selfHosted = /^https:\/\/[^/]+$/.test(e.origin) && !/^https:\/\/(www\.)?gitlab\.com$/.test(e.origin);
-  const server = h("input", { value: selfHosted ? `${e.origin}/api/v4` : "https://gitlab.com/api/v4", "aria-label": "GitLab server" });
-  const serverRow = h("div", { class: "frow" }, h("span", { class: "fl" }, "Server"), h("span", { class: "fc" }, server));
-  const showServer = (): void => { serverRow.hidden = prov.value !== "gitlab"; };
-  prov.addEventListener("change", showServer);
-  showServer();
+  const values: Record<string, string> = selfHosted ? { base_url: `${e.origin}/api/v4` } : {};
+  const fieldRows = h("div", {});
+  const showFields = (): void => {
+    const ent = entryOf(prov.value);
+    fieldRows.replaceChildren(...(ent?.fields ?? []).map((f) => {
+      const inp = h("input", { value: values[f.key] ?? "", placeholder: f.placeholder ?? "", "aria-label": f.label, spellcheck: false, oninput: () => { values[f.key] = inp.value; } });
+      return h("div", { class: "frow" }, h("span", { class: "fl" }, f.label), h("span", { class: "fc" }, inp));
+    }));
+  };
+  prov.addEventListener("change", showFields);
+  showFields();
   const row = (label: string, ...ctl: (Node | string)[]) => h("div", { class: "frow" }, h("span", { class: "fl" }, label), h("span", { class: "fc" }, ...ctl));
   const form = h("form", { class: "review", onsubmit: (ev: Event) => ev.preventDefault() },
     sec("REVIEW"),
     row("Name", name),
     row("Provider", prov),
-    serverRow,
+    fieldRows,
     row("Value", h("span", {}, "Warden does not show the value.")),
     row("End date", ends),
     h("div", { class: "btnrow" },
       btn("Add to vault", async () => {
+        const ent = entryOf(prov.value);
+        if (!ent) return;
+        const missing = ent.fields.find((f) => f.required && !(values[f.key] ?? "").trim());
+        if (missing) return void toast("bad", "NOT ADDED", `Enter the ${missing.label}.`);
         try {
           await call({
             type: "inbox_accept",
             id: e.id,
             draft: {
-              name: name.value.trim(), slug: slugify(name.value), kind: { type: "admin" }, provider: { kind: prov.value, config: prov.value === "gitlab" ? { base_url: server.value.trim() } : {} },
+              name: name.value.trim(), slug: slugify(name.value), kind: { type: "admin" }, provider: providerRef(ent, values),
               expires_at: ends.value ? new Date(`${ends.value}T00:00:00Z`).toISOString() : null,
-              policy: { auto_rotate: prov.value !== "manual", interval: null, lead_time: 3 * DAY, grace: DAY },
+              policy: { auto_rotate: ent.admin_rotates, interval: null, lead_time: 3 * DAY, grace: DAY },
               sinks: [], mcp: { allowed_hosts: [], header_name: "Authorization", header_template: "Bearer {{secret}}", run_with_secret: false }, tags: [],
             },
           });

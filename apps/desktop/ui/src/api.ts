@@ -1,5 +1,6 @@
 import { mockApp, mockCall } from "./mock.js";
-import type { AiClient, AppPrefs, AppState, ConnectResult, Device, Kit, McpClient } from "./types.js";
+import type { AiClient, AppPrefs, AppState, Catalog, ConnectResult, Device, Kit, McpClient } from "./types.js";
+import { BUNDLED_CATALOG } from "./catalog.gen.js";
 
 type Invoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
 type Listen = (event: string, cb: (e: { payload: unknown }) => void) => Promise<() => void>;
@@ -85,3 +86,9 @@ export const openUrl = (url: string): Promise<void> => {
 export async function listen(event: string, cb: (payload: any) => void): Promise<void> {
   if (isTauri) await window.__TAURI__!.event.listen(event, (e) => cb(e.payload));
 }
+
+/** The provider catalog: the newer of the bundled and the fetched copy. */
+export const providerCatalog = (): Promise<Catalog> => (isTauri ? invoke("provider_catalog") : Promise.resolve(BUNDLED_CATALOG));
+/** Fetch the newest provider catalog from GitHub. */
+export const updateProviderCatalog = (): Promise<{ old: string; new: string }> =>
+  isTauri ? invoke("provider_catalog_update") : Promise.resolve({ old: BUNDLED_CATALOG.updated, new: BUNDLED_CATALOG.updated });

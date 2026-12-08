@@ -132,3 +132,35 @@ test("preferKnown drops generic candidates when a known format exists", () => {
   assert.deepEqual(preferKnown([gen, known, gen]), [known]);
   assert.deepEqual(preferKnown([gen, gen]), [gen, gen]);
 });
+
+const ANT = "sk-ant-api03-" + "aB3dE6gH9j".repeat(9) + "aB3" + "AA";
+const HF = "hf_" + "aBcDeFgHiJ".repeat(3) + "aBcD";
+const PPLX = "pplx-" + "aB3dE6gH9j".repeat(4) + "aB3dE6gH";
+const ENTRA = "abc8Q~" + "aB3dE6gH9j".repeat(3) + "aB3d";
+
+test("catalog: anthropic key beats bare sk-", () => {
+  const r = detectTokens(`key ${ANT} end`, "console.anthropic.com");
+  assert.equal(r[0]?.provider, "anthropic");
+  assert.equal(r[0]?.value, ANT);
+  assert.equal(detectTokens(`key ${ANT}`, "example.com")[0]?.provider, "anthropic");
+});
+
+test("catalog: hugging face, perplexity, entra", () => {
+  assert.equal(detectTokens(`t ${HF} t`, "huggingface.co")[0]?.provider, "huggingface");
+  assert.equal(detectTokens(`t ${PPLX} t`, "www.perplexity.ai")[0]?.provider, "perplexity");
+  const e = detectTokens(`secret ${ENTRA} x`, "portal.azure.com");
+  assert.equal(e[0]?.provider, "azure-entra");
+  assert.equal(e[0]?.value, ENTRA);
+});
+
+test("catalog: bare sk- needs an OpenAI host", () => {
+  assert.notEqual(detectTokens(`k ${OAI_OLD} k`, "example.com")[0]?.provider, "openai");
+  assert.equal(detectTokens(`k ${OAI_OLD} k`, "platform.openai.com")[0]?.provider, "openai");
+});
+
+test("catalog: providerFromHost and labels", () => {
+  assert.equal(providerFromHost("openrouter.ai"), "openrouter");
+  assert.equal(providerFromHost("console.groq.com"), "groq");
+  assert.equal(providerFromHost("portal.azure.com"), "azure-entra");
+  assert.equal(defaultLabel("groq"), "groq-token");
+});

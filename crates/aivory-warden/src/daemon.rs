@@ -153,35 +153,54 @@ fn valid_slug(s: &str) -> bool {
 /// How long `ExtensionSave` waits for the provider check.
 const VERIFY_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Map the provider hint of a page to a provider. An unknown hint gives `Manual`.
-fn provider_kind_from_hint(hint: Option<&str>) -> ProviderKind {
-    let h = hint.unwrap_or_default().to_ascii_lowercase();
-    if h.contains("gitlab") {
-        ProviderKind::GitLab
-    } else if h.contains("cloudflare") {
-        ProviderKind::Cloudflare
-    } else if h.contains("aws") {
-        ProviderKind::AwsIam
-    } else if h.contains("openai") {
-        ProviderKind::OpenAi
-    } else {
-        ProviderKind::Manual
-    }
+/// Host of a page origin, lower case, without port.
+fn origin_host(origin: &str) -> Option<String> {
+    let rest = origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"))?;
+    let host = rest
+        .split(['/', ':', '?', '#'])
+        .next()?
+        .to_ascii_lowercase();
+    (!host.is_empty()).then_some(host)
 }
 
-fn provider_kind_name(kind: ProviderKind) -> &'static str {
-    match kind {
-        ProviderKind::GitLab => "gitlab",
-        ProviderKind::AwsIam => "aws-iam",
-        ProviderKind::Cloudflare => "cloudflare",
-        ProviderKind::OpenAi => "openai",
-        ProviderKind::Command => "command",
-        ProviderKind::Manual => "manual",
+/// An HTTP item from the catalog gets its recipe from the catalog when the client sent only
+/// the catalog id. The desktop app does that.
+fn fill_recipe(p: &mut ProviderRef, cat: &warden_providers::catalog::Catalog) -> Result<()> {
+    if p.kind != ProviderKind::Http || p.config.get("recipe").is_some() {
+        return Ok(());
     }
+    let id = p
+        .config
+        .get("catalog")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let entry = cat
+        .find(id)
+        .filter(|e| e.engine == warden_providers::catalog::Engine::Http)
+        .ok_or_else(|| WardenError::Config(format!("unknown catalog provider `{id}`")))?;
+    let values = p.config.as_object().cloned().unwrap_or_default();
+    let mut full = entry.provider_ref(&values)?;
+    if let (Some(m), Some(own)) = (full.config.as_object_mut(), p.config.as_object()) {
+        for (k, v) in own {
+            m.entry(k.clone()).or_insert(v.clone());
+        }
+    }
+    *p = full;
+    Ok(())
 }
 
-/// Provider config for a token from the page `origin`. A self-hosted GitLab gets its API root.
-fn extension_provider_config(kind: ProviderKind, origin: &str) -> serde_json::Value {
+/// The `site:<host>` tag of a page origin.
+fn site_tag(origin: &str) -> Option<String> {
+    origin_host(origin).map(|h| format!("site:{h}"))
+}
+
+/// Config values that the page origin gives (self-hosted GitLab base URL).
+fn extension_provider_config(
+    kind: ProviderKind,
+    origin: &str,
+) -> serde_json::Map<String, serde_json::Value> {
     let origin = origin.trim_end_matches('/');
     let host = origin.split("://").nth(1).unwrap_or_default();
     let host = host.split('/').next().unwrap_or_default();
@@ -192,9 +211,11 @@ fn extension_provider_config(kind: ProviderKind, origin: &str) -> serde_json::Va
         && !host.eq_ignore_ascii_case("gitlab.com")
         && (https || local)
     {
-        return serde_json::json!({ "base_url": format!("{origin}/api/v4") });
+        let mut m = serde_json::Map::new();
+        m.insert("base_url".into(), format!("{origin}/api/v4").into());
+        return m;
     }
-    serde_json::json!({})
+    serde_json::Map::new()
 }
 
 /// Slug for a name: lower case letters and digits, other characters become `-`, at most 40.
@@ -608,6 +629,11 @@ impl Daemon {
         Response::Ok
     }
 
+    fn with_recipe(&self, draft: &mut ItemDraft) -> Result<()> {
+        let cat = warden_providers::catalog::load(Some(&self.paths.config));
+        fill_recipe(&mut draft.provider, &cat)
+    }
+
     fn summary(&self, item: &Item, settings: &Settings, engine: &Engine) -> ItemSummary {
         let now = self.clock.now();
         let next = next_rotation(item, settings, now);
@@ -616,9 +642,7 @@ impl Daemon {
             EngineStatus::Failed {
                 error, next_retry, ..
             } => (ItemStatus::Failed, Some(error), Some(next_retry)),
-            _ if item.provider.kind == warden_core::ProviderKind::Manual => {
-                (ItemStatus::Reminder, None, None)
-            }
+            _ if !engine.can_rotate(item) => (ItemStatus::Reminder, None, None),
             _ if next.is_some_and(|n| n <= now) => (ItemStatus::Due, None, None),
             _ => (ItemStatus::Healthy, None, None),
         };
@@ -626,6 +650,12 @@ impl Daemon {
             id: item.id,
             name: item.name.clone(),
             provider: item.provider.kind,
+            catalog: item
+                .provider
+                .config
+                .get("catalog")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
             kind: item.kind,
             expires_at: item.expires_at,
             next_rotation: next,
@@ -1254,11 +1284,46 @@ impl Daemon {
         if label.is_empty() || secret.expose().is_empty() {
             return error("bad_request", "label and secret are required");
         }
-        let kind = provider_kind_from_hint(provider_hint.as_deref());
-        let provider = ProviderRef {
-            kind,
-            config: extension_provider_config(kind, &origin),
+        let cat = warden_providers::catalog::load(Some(&self.paths.config));
+        let host = origin_host(&origin);
+        let hint = provider_hint.clone().unwrap_or_default();
+        let manual = || cat.find("manual");
+        let entry = match cat.find(&hint) {
+            // A reminder entry sends nothing anywhere, so the hint is enough.
+            Some(e) if e.engine == warden_providers::catalog::Engine::Manual => Some(e),
+            // A provider call needs a page host or a token shape that confirms the hint.
+            Some(_) => cat.confirmed(&hint, secret.expose(), host.as_deref()),
+            None => manual(),
         };
+        // An entry with required fields (tenant id, ...) cannot come from a page alone.
+        let made = entry.and_then(|e| {
+            e.provider_ref(&extension_provider_config(e.engine.kind(), &origin))
+                .ok()
+                .map(|p| (e, p))
+        });
+        let Some((entry, mut provider)) = made else {
+            // Nothing confirms the hint, or fields are missing. Let the user decide.
+            return match self.inbox_add(origin, label.clone(), secret, provider_hint, expires_at) {
+                Response::InboxAdded { id } => Response::ExtensionSaved {
+                    name: label,
+                    provider: hint,
+                    item: None,
+                    inbox: Some(id),
+                },
+                other => other,
+            };
+        };
+        let kind = entry.engine.kind();
+        // The page gives the GitLab server even though the catalog field is optional.
+        if let (Some(m), Some(b)) = (
+            provider.config.as_object_mut(),
+            extension_provider_config(kind, &origin).remove("base_url"),
+        ) {
+            m.insert("base_url".into(), b);
+        }
+        let provider_name = entry.id.clone();
+        // An extension capture is an admin token. It rotates only when it can make its successor.
+        let auto_rotate = entry.admin_rotates();
         let mut token_id = None;
         let mut expires_at = expires_at;
         if kind != ProviderKind::Manual {
@@ -1273,7 +1338,7 @@ impl Daemon {
                 }
                 // The check failed. Keep the token in the inbox.
                 _ => {
-                    let name = provider_kind_name(kind);
+                    let name = provider_name.clone();
                     return match self.inbox_add(
                         origin,
                         label.clone(),
@@ -1283,7 +1348,7 @@ impl Daemon {
                     ) {
                         Response::InboxAdded { id } => Response::ExtensionSaved {
                             name: label,
-                            provider: name.into(),
+                            provider: name,
                             item: None,
                             inbox: Some(id),
                         },
@@ -1305,12 +1370,12 @@ impl Daemon {
                 provider: provider.clone(),
                 expires_at,
                 policy: warden_core::RotationPolicy {
-                    auto_rotate: kind != ProviderKind::Manual,
+                    auto_rotate,
                     ..Default::default()
                 },
                 sinks: Vec::new(),
                 mcp: warden_core::McpPolicy::default(),
-                tags: site_tag(&origin).into_iter().collect(),
+                tags: host.iter().map(|h| format!("site:{h}")).collect(),
             };
             match self
                 .add_item_with(draft, secret.clone(), token_id.clone())
@@ -1319,7 +1384,7 @@ impl Daemon {
                 Response::Added { item } => {
                     return Response::ExtensionSaved {
                         name,
-                        provider: provider_kind_name(kind).into(),
+                        provider: provider_name.clone(),
                         item: Some(item),
                         inbox: None,
                     };
@@ -1441,8 +1506,14 @@ impl Handler for Daemon {
                     None => error("not_found", format!("item {item}")),
                 },
             },
-            Request::AddItem { draft, secret } => self.add_item(draft, secret).await,
-            Request::CreateDerived { draft } => self.create_derived(draft).await,
+            Request::AddItem { mut draft, secret } => match self.with_recipe(&mut draft) {
+                Ok(()) => self.add_item(draft, secret).await,
+                Err(e) => err_resp(&e),
+            },
+            Request::CreateDerived { mut draft } => match self.with_recipe(&mut draft) {
+                Ok(()) => self.create_derived(draft).await,
+                Err(e) => err_resp(&e),
+            },
             Request::Handover { item, to } => self.handover(item, to),
             Request::UpdatePolicy { item, policy } => self.update_policy(session, item, policy),
             Request::UpdateItem {
@@ -1494,7 +1565,10 @@ impl Handler for Daemon {
                 self.extension_save(origin, label, provider_hint, expires_at, secret)
                     .await
             }
-            Request::InboxAccept { id, draft } => self.inbox_accept(id, draft).await,
+            Request::InboxAccept { id, mut draft } => match self.with_recipe(&mut draft) {
+                Ok(()) => self.inbox_accept(id, draft).await,
+                Err(e) => err_resp(&e),
+            },
             Request::InboxReject { id } => match self.inbox.remove(id) {
                 Ok(true) => Response::Ok,
                 Ok(false) => error("not_found", format!("inbox entry {id}")),
@@ -1636,18 +1710,6 @@ pub async fn run(
         r = server.serve(daemon) => r,
         _ = tokio::signal::ctrl_c() => Ok(()),
     }
-}
-
-/// The tag `site:<hostname>` for an http(s) origin. Other origins give `None`.
-fn site_tag(origin: &str) -> Option<String> {
-    let rest = origin
-        .strip_prefix("https://")
-        .or_else(|| origin.strip_prefix("http://"))?;
-    let host = rest
-        .split(['/', ':', '?', '#'])
-        .next()?
-        .to_ascii_lowercase();
-    (!host.is_empty()).then(|| format!("site:{host}"))
 }
 
 #[cfg(test)]
@@ -2017,7 +2079,7 @@ mod tests {
         assert_eq!((name.as_str(), provider.as_str()), ("My Token", "gitlab"));
         assert_eq!(
             lock(&seen)[0],
-            serde_json::json!({"base_url": "https://gitlab.example.com/api/v4"})
+            serde_json::json!({"base_url": "https://gitlab.example.com/api/v4", "catalog": "gitlab"})
         );
         {
             let u = d.require().ok().unwrap();
@@ -2037,7 +2099,7 @@ mod tests {
             panic!("{r:?}");
         };
         assert_eq!(name, "My Token-2");
-        assert_eq!(lock(&seen)[1], serde_json::json!({}));
+        assert_eq!(lock(&seen)[1], serde_json::json!({"catalog": "gitlab"}));
         assert!(
             !serde_json::to_string(
                 &warden_ipc::response_to_value(&Response::ExtensionSaved {
@@ -2092,25 +2154,44 @@ mod tests {
         assert!(!lock(&u.vault).get(&id).unwrap().policy.auto_rotate);
     }
 
-    #[test]
-    fn hints_map_to_providers() {
-        assert_eq!(
-            provider_kind_from_hint(Some("GitLab")),
-            ProviderKind::GitLab
+    #[tokio::test]
+    async fn extension_save_needs_a_confirmed_provider() {
+        let dir = tempfile::tempdir().unwrap();
+        let (d, seen) = save_daemon(dir.path(), true).await;
+        // A bare `sk-` key on another site must not go to OpenAI.
+        let r = d
+            .extension_save(
+                "https://evil.example".into(),
+                "k".into(),
+                Some("openai".into()),
+                None,
+                SecretValue::new(format!("sk-{}", "a1B2".repeat(10))),
+            )
+            .await;
+        let Response::ExtensionSaved {
+            item: None,
+            inbox: Some(_),
+            ..
+        } = r
+        else {
+            panic!("{r:?}");
+        };
+        assert!(lock(&seen).is_empty());
+        // The same key on the OpenAI site gets checked.
+        let r = d
+            .extension_save(
+                "https://platform.openai.com".into(),
+                "k".into(),
+                Some("openai".into()),
+                None,
+                SecretValue::new(format!("sk-{}", "a1B2".repeat(10))),
+            )
+            .await;
+        assert!(
+            matches!(r, Response::ExtensionSaved { item: Some(_), .. }),
+            "{r:?}"
         );
-        assert_eq!(
-            provider_kind_from_hint(Some("aws-iam")),
-            ProviderKind::AwsIam
-        );
-        assert_eq!(
-            provider_kind_from_hint(Some("cloudflare")),
-            ProviderKind::Cloudflare
-        );
-        assert_eq!(
-            provider_kind_from_hint(Some("openai")),
-            ProviderKind::OpenAi
-        );
-        assert_eq!(provider_kind_from_hint(None), ProviderKind::Manual);
+        assert_eq!(lock(&seen).len(), 1);
     }
 
     #[test]

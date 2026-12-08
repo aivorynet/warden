@@ -4,12 +4,14 @@
 //! confirmed capability matrix and the documentation URLs.
 
 mod aws;
+pub mod catalog;
 mod cloudflare;
 mod command;
 mod gitlab;
 mod http;
 mod manual;
 mod openai;
+pub mod recipe;
 
 pub use aws::AwsIam;
 pub use cloudflare::Cloudflare;
@@ -17,6 +19,7 @@ pub use command::CommandProvider;
 pub use gitlab::GitLab;
 pub use manual::Manual;
 pub use openai::OpenAi;
+pub use recipe::HttpRecipe;
 pub use warden_core::{Provider, ProviderKind, ProviderRef, Result};
 
 /// Build the provider for a provider reference. The config comes from `ProviderRef.config`.
@@ -31,6 +34,7 @@ pub fn build(r: &ProviderRef) -> Result<Box<dyn Provider>> {
         ProviderKind::OpenAi => Box::new(OpenAi::from_config(c)?),
         ProviderKind::Command => Box::new(CommandProvider::from_config(c)?),
         ProviderKind::Manual => Box::new(Manual::from_config(c)?),
+        ProviderKind::Http => Box::new(HttpRecipe::from_config(c)?),
     })
 }
 
@@ -48,6 +52,7 @@ mod tests {
             ProviderKind::OpenAi,
             ProviderKind::Command,
             ProviderKind::Manual,
+            ProviderKind::Http,
         ] {
             let p = build(&ProviderRef {
                 kind,

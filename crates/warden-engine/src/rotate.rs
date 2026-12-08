@@ -62,6 +62,25 @@ pub(crate) fn delta(d: Duration) -> TimeDelta {
 }
 
 impl Engine {
+    /// `true` when Warden can make a new token for this item: an admin token needs self
+    /// rotation, a derived token needs create. Manual tokens and HTTP recipes with only a
+    /// verify call give `false`; such a token only gets reminders.
+    pub fn can_rotate(&self, item: &Item) -> bool {
+        if item.provider.kind == ProviderKind::Manual {
+            return false;
+        }
+        match (self.providers)(&item.provider) {
+            Ok(p) => {
+                let caps = p.capabilities();
+                match item.kind {
+                    ItemKind::Admin => caps.self_rotate,
+                    ItemKind::Derived { .. } => caps.create_derived,
+                }
+            }
+            Err(_) => true,
+        }
+    }
+
     pub(crate) fn busy(&self, id: ItemId) -> Result<BusyGuard<'_>> {
         let mut s = lock(&self.state);
         if !s.busy.insert(id) {
@@ -677,9 +696,9 @@ impl Engine {
         let item = self.item(&item_id)?;
         // A manual token has nothing to rotate. Refuse before the attempt, so the request
         // does not mark the item as failed.
-        if item.provider.kind == ProviderKind::Manual {
+        if !self.can_rotate(&item) {
             return Err(WardenError::ProviderUnsupported(
-                "a manual token cannot rotate. Make a new one at the provider and update the token"
+                "Warden cannot make a new token at this provider. Make a new one at the provider and update the token"
                     .into(),
             ));
         }

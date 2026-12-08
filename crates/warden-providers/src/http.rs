@@ -179,7 +179,7 @@ pub(crate) fn fmt_headers(h: &HeaderMap) -> String {
     ];
     h.iter()
         .map(|(k, v)| {
-            if SECRET.contains(&k.as_str()) {
+            if SECRET.contains(&k.as_str()) || v.is_sensitive() {
                 format!("{k}: [REDACTED]")
             } else {
                 format!("{k}: {}", v.to_str().unwrap_or("?"))

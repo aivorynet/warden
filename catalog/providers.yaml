@@ -1,0 +1,333 @@
+# Aivory Warden provider catalog.
+#
+# One entry per token site. Warden, the desktop app and the browser extension read this file:
+# - hosts, tokens: the extension finds tokens on these pages; the daemon checks the shape
+#   before it sends a token to a provider.
+# - engine: the code that handles the token. `http` runs the calls in `http`.
+# - http: the API calls that verify, rotate (the token makes its successor), create (an admin
+#   token makes a derived token) and revoke a token.
+#
+# Rules (see catalog/README.md):
+# - Add a call only when the provider's official docs confirm it. List the docs.
+# - `{{secret}}` can appear only in `auth`. Other variables: name, id, expires_at,
+#   expires_date, expires_in_seconds, expires_in_days, config.<field key>, and for Google
+#   service accounts sa.client_email, sa.private_key_id, sa.project_id.
+# - A pattern without `unique: true` counts only on the provider hosts.
+# - Raise `updated` with every change. Warden uses the newer of its bundled copy and this file.
+
+schema: 1
+updated: 2026-12-07
+
+providers:
+  # ---------- Cloud ----------
+  - id: aws
+    label: AWS IAM
+    group: cloud
+    engine: aws_iam
+    hosts: [aws.amazon.com, amazonaws.com]
+    token_page: https://console.aws.amazon.com/iam/home#/security_credentials
+    docs: [https://docs.aws.amazon.com/IAM/latest/APIReference/API_CreateAccessKey.html]
+    tokens:
+      - name: AWS access key and secret
+        pattern: 'AKIA[0-9A-Z]{16}:[A-Za-z0-9/+]{40}'
+        unique: true
+        prefix: AKIA
+
+  - id: azure-entra
+    label: Azure Entra app
+    group: cloud
+    engine: http
+    hosts: [entra.microsoft.com, portal.azure.com]
+    token_page: https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade
+    docs:
+      - https://learn.microsoft.com/en-us/graph/api/application-addpassword
+      - https://learn.microsoft.com/en-us/graph/api/application-removepassword
+      - https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-client-creds-grant-flow
+    note: >-
+      The app needs the Graph permission Application.ReadWrite.OwnedBy and must be an owner of
+      itself. Warden adds a new client secret and removes the old one. Graph does not say which
+      secret you entered, so remove that first secret by hand after the first rotation.
+    tokens:
+      - name: Entra client secret
+        pattern: '[a-zA-Z0-9_~.]{3}\dQ~[a-zA-Z0-9_~.-]{31,34}'
+        unique: true
+    fields:
+      - {key: tenant_id, label: Tenant ID, placeholder: 00000000-0000-0000-0000-000000000000, required: true}
+      - {key: client_id, label: Application (client) ID, placeholder: 00000000-0000-0000-0000-000000000000, required: true}
+      - {key: object_id, label: Application object ID, placeholder: 00000000-0000-0000-0000-000000000000, required: true}
+    http:
+      base_url: https://graph.microsoft.com
+      auth:
+        type: oauth2_client_credentials
+        token_url: https://login.microsoftonline.com/{{config.tenant_id}}/oauth2/v2.0/token
+        client_id: '{{config.client_id}}'
+        scope: https://graph.microsoft.com/.default
+      naming: true
+      expiry_days: 90
+      verify: {method: GET, path: '/v1.0/applications/{{config.object_id}}?$select=id'}
+      rotate:
+        method: POST
+        path: /v1.0/applications/{{config.object_id}}/addPassword
+        body: {passwordCredential: {displayName: '{{name}}', endDateTime: '{{expires_at}}'}}
+        value: /secretText
+        id: /keyId
+        expires_at: /endDateTime
+      revoke:
+        method: POST
+        path: /v1.0/applications/{{config.object_id}}/removePassword
+        body: {keyId: '{{id}}'}
+
+  - id: azure-devops
+    label: Azure DevOps
+    group: cloud
+    engine: manual
+    hosts: [dev.azure.com, visualstudio.com]
+    token_page: https://dev.azure.com/
+    note: Open your organization, then User settings > Personal access tokens.
+
+  - id: azure-ai
+    label: Azure AI key
+    group: cloud
+    engine: manual
+    hosts: [portal.azure.com, ai.azure.com]
+    token_page: https://portal.azure.com/
+    note: Open the resource, then Keys and Endpoint. Regenerate the standby key.
+
+  - id: gcp-service-account
+    label: GCP service account
+    group: cloud
+    engine: http
+    hosts: [console.cloud.google.com]
+    token_page: https://console.cloud.google.com/iam-admin/serviceaccounts
+    docs:
+      - https://cloud.google.com/iam/docs/reference/rest/v1/projects.serviceAccounts.keys/create
+      - https://cloud.google.com/iam/docs/reference/rest/v1/projects.serviceAccounts.keys/delete
+      - https://developers.google.com/identity/protocols/oauth2/service-account
+    note: >-
+      Paste the whole JSON key file. The service account needs
+      iam.serviceAccountKeys.create and .delete on itself (role Service Account Key Admin).
+    http:
+      base_url: https://iam.googleapis.com
+      auth:
+        type: google_service_account
+        token_url: https://oauth2.googleapis.com/token
+        scope: https://www.googleapis.com/auth/cloud-platform
+      verify:
+        method: GET
+        path: /v1/projects/-/serviceAccounts/{{sa.client_email}}/keys/{{sa.private_key_id}}
+        id: /name
+        expires_at: /validBeforeTime
+      rotate:
+        method: POST
+        path: /v1/projects/-/serviceAccounts/{{sa.client_email}}/keys
+        body: {privateKeyType: TYPE_GOOGLE_CREDENTIALS_FILE}
+        value: /privateKeyData
+        value_encoding: base64
+        id: /name
+        expires_at: /validBeforeTime
+      revoke: {method: DELETE, path: '/v1/{{id}}'}
+
+  - id: gcp-api-key
+    label: GCP API key
+    group: cloud
+    engine: manual
+    hosts: [console.cloud.google.com]
+    token_page: https://console.cloud.google.com/apis/credentials
+    tokens:
+      - {name: Google API key, pattern: 'AIza[\w-]{35}', prefix: AIza}
+
+  - id: cloudflare
+    label: Cloudflare
+    group: cloud
+    engine: cloudflare
+    hosts: [dash.cloudflare.com]
+    token_page: https://dash.cloudflare.com/profile/api-tokens
+    docs: [https://developers.cloudflare.com/api/resources/user/subresources/tokens/]
+    tokens:
+      - {name: Cloudflare API token, pattern: '[A-Za-z0-9_-]{40}'}
+
+  # ---------- Code ----------
+  - id: gitlab
+    label: GitLab
+    group: code
+    engine: gitlab
+    hosts: [gitlab.com]
+    token_page: https://gitlab.com/-/user_settings/personal_access_tokens
+    docs: [https://docs.gitlab.com/api/personal_access_tokens/]
+    tokens:
+      - name: GitLab access token
+        pattern: 'glpat-[A-Za-z0-9_-]{20,}(\.[0-9a-z]{2}\.[0-9a-z]{6,12})?'
+        unique: true
+        prefix: glpat-
+    fields:
+      - {key: base_url, label: Server API URL, placeholder: 'https://gitlab.com/api/v4'}
+
+  - id: github
+    label: GitHub
+    group: code
+    engine: manual
+    hosts: [github.com]
+    token_page: https://github.com/settings/tokens
+    note: GitHub has no API that makes personal access tokens. Warden reminds you before the end date.
+    tokens:
+      - {name: GitHub personal access token, pattern: 'ghp_[A-Za-z0-9]{36}', unique: true, prefix: ghp_}
+      - {name: GitHub fine-grained token, pattern: 'github_pat_[A-Za-z0-9_]{50,}', unique: true, prefix: github_pat_}
+
+  # ---------- AI ----------
+  - id: openai
+    label: OpenAI
+    group: ai
+    engine: openai
+    hosts: [openai.com]
+    token_page: https://platform.openai.com/settings/organization/admin-keys
+    docs: [https://developers.openai.com/api/reference/resources/organization/subresources/admin_api_keys]
+    note: Rotation needs an admin key. A project key gets a reminder only.
+    tokens:
+      - {name: OpenAI admin key, pattern: 'sk-admin-[A-Za-z0-9_-]{20,}', unique: true, prefix: sk-admin-}
+      - {name: OpenAI project key, pattern: 'sk-proj-[A-Za-z0-9_-]{20,}', unique: true, prefix: sk-proj-}
+      - {name: OpenAI service account key, pattern: 'sk-svcacct-[A-Za-z0-9_-]{20,}', unique: true, prefix: sk-svcacct-}
+      - {name: OpenAI API key, pattern: 'sk-[A-Za-z0-9_-]{20,}', prefix: sk-}
+    fields:
+      - {key: project_id, label: Project ID (for derived keys), placeholder: proj_abc123}
+
+  - id: anthropic
+    label: Anthropic (Claude)
+    group: ai
+    engine: http
+    hosts: [platform.claude.com, console.anthropic.com]
+    token_page: https://platform.claude.com/keys/api-keys
+    docs:
+      - https://platform.claude.com/docs/en/api/overview
+      - https://platform.claude.com/docs/en/api/models/list
+    note: The Admin API cannot make keys. Warden checks the key and reminds you to renew it.
+    tokens:
+      - {name: Anthropic API key, pattern: 'sk-ant-api03-[a-zA-Z0-9_-]{93}AA', unique: true, prefix: sk-ant-api03-}
+    http:
+      base_url: https://api.anthropic.com
+      auth: {type: header, name: Authorization}
+      headers: {anthropic-version: '2023-06-01'}
+      verify: {method: GET, path: '/v1/models?limit=1'}
+
+  - id: openrouter
+    label: OpenRouter
+    group: ai
+    engine: http
+    hosts: [openrouter.ai]
+    token_page: https://openrouter.ai/settings/keys
+    docs:
+      - https://openrouter.ai/docs/guides/overview/auth/management-api-keys
+      - https://openrouter.ai/docs/api-reference/api-keys/create-api-key
+    note: >-
+      Add a management key as the admin token. Warden makes API keys with it and deletes the
+      old ones. A management key cannot rotate itself.
+    http:
+      base_url: https://openrouter.ai/api/v1
+      auth: {type: header, name: Authorization}
+      naming: true
+      expiry_days: 90
+      verify: {method: GET, path: '/keys?offset=0'}
+      create:
+        method: POST
+        path: /keys
+        body: {name: '{{name}}', expires_at: '{{expires_at}}'}
+        value: /key
+        id: /data/hash
+        expires_at: /data/expires_at
+      revoke: {method: DELETE, path: '/keys/{{id}}'}
+
+  - id: groq
+    label: Groq
+    group: ai
+    engine: http
+    hosts: [console.groq.com]
+    token_page: https://console.groq.com/keys
+    docs: [https://console.groq.com/docs/api-reference]
+    http:
+      base_url: https://api.groq.com/openai/v1
+      auth: {type: header, name: Authorization}
+      verify: {method: GET, path: /models}
+
+  - id: replicate
+    label: Replicate
+    group: ai
+    engine: http
+    hosts: [replicate.com]
+    token_page: https://replicate.com/account/api-tokens
+    docs: [https://replicate.com/docs/reference/http]
+    http:
+      base_url: https://api.replicate.com/v1
+      auth: {type: header, name: Authorization}
+      verify: {method: GET, path: /account}
+
+  - id: gemini
+    label: Google Gemini
+    group: ai
+    engine: manual
+    hosts: [aistudio.google.com]
+    token_page: https://aistudio.google.com/apikey
+    tokens:
+      - {name: Gemini API key, pattern: 'AIza[\w-]{35}', prefix: AIza}
+
+  - id: huggingface
+    label: Hugging Face
+    group: ai
+    engine: manual
+    hosts: [huggingface.co]
+    token_page: https://huggingface.co/settings/tokens
+    tokens:
+      - {name: Hugging Face token, pattern: 'hf_[a-zA-Z]{34}', unique: true, prefix: hf_}
+      - {name: Hugging Face org token, pattern: 'api_org_[a-zA-Z]{34}', unique: true, prefix: api_org_}
+
+  - id: mistral
+    label: Mistral
+    group: ai
+    engine: manual
+    hosts: [console.mistral.ai]
+    token_page: https://console.mistral.ai/
+
+  - id: xai
+    label: xAI (Grok)
+    group: ai
+    engine: manual
+    hosts: [console.x.ai]
+    token_page: https://console.x.ai/
+
+  - id: perplexity
+    label: Perplexity
+    group: ai
+    engine: manual
+    hosts: [perplexity.ai]
+    tokens:
+      - {name: Perplexity API key, pattern: 'pplx-[a-zA-Z0-9]{48}', unique: true, prefix: pplx-}
+
+  - id: deepseek
+    label: DeepSeek
+    group: ai
+    engine: manual
+    hosts: [platform.deepseek.com]
+    token_page: https://platform.deepseek.com/api_keys
+
+  - id: cohere
+    label: Cohere
+    group: ai
+    engine: manual
+    hosts: [dashboard.cohere.com]
+    token_page: https://dashboard.cohere.com/api-keys
+
+  - id: together
+    label: Together AI
+    group: ai
+    engine: manual
+    hosts: [api.together.ai, together.ai]
+
+  # ---------- Other ----------
+  - id: command
+    label: Command (script)
+    group: other
+    engine: command
+    note: Your own scripts verify, rotate and revoke the token.
+
+  - id: manual
+    label: Other site
+    group: other
+    engine: manual

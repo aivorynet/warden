@@ -227,17 +227,6 @@ export function days(sec: number): string {
   return `${Math.round(sec / DAY)} days`;
 }
 
-export const PROVIDERS: { kind: string; label: string; hint: string }[] = [
-  { kind: "git_lab", label: "GitLab", hint: "gitlab" },
-  { kind: "aws_iam", label: "AWS IAM", hint: "aws" },
-  { kind: "cloudflare", label: "Cloudflare", hint: "cloudflare" },
-  { kind: "open_ai", label: "OpenAI", hint: "openai" },
-  { kind: "command", label: "Command (script)", hint: "command" },
-  { kind: "manual", label: "Manual (reminder only)", hint: "manual" },
-];
-
-export const providerLabel = (kind: string): string => PROVIDERS.find((p) => p.kind === kind)?.label ?? kind;
-
 /** The stamp of a token. The daemon reports the status. */
 export function stampOf(s: Summary): { name: StampName } {
   return { name: s.status.toUpperCase() as StampName };

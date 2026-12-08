@@ -232,5 +232,42 @@ NEXT: Paul tests a local build (new daemon + app) or the next Store release; the
   preferred and auto-selected, radio rows, mask shows first 4 + last 4, name from site (atlassian-token). Item tag
   site:<host>, shown as "Site" link. App polls status every 5 s and refreshes on a new token. No OS notification
   (needs tauri-plugin-notification; not added).
+- 2026.11.6 (c14fbef, tag on GitLab + GitHub): MSIX uploaded, Store submission 4 IN CERTIFICATION (2026-12-04).
+  Extension zip extension/store/save-to-warden-2026.11.6.zip: uploaded + submitted for review by Paul (2026-12-04).
 - TEST CLEANUP STILL OPEN: delete test tokens on GitLab (aivw_websitetest_20261203 + _20261204), Cloudflare,
   GitHub, Atlassian, Hetzner (2 in project Scipio), AWS IAM user aivw-websitetest (2 keys, inline policy).
+
+PROVIDER CATALOG (branch provider-catalog, 2026-12-07, NOT committed; Paul approved ProviderKind::Http):
+- catalog/providers.yaml (+ README.md): one file for daemon, desktop app, extension. 24 providers.
+  Rotates: AWS, Azure Entra app secret (Graph addPassword/removePassword, OAuth client credentials),
+  GCP service account key (RS256 JWT, iam create/delete), Cloudflare, GitLab, OpenAI, OpenRouter (management key
+  creates/deletes derived keys). Checks only: Anthropic, Groq, Replicate. Reminder: Azure DevOps, Azure AI, GCP API
+  key, GitHub, Gemini, Hugging Face, Mistral, xAI, Perplexity, DeepSeek, Cohere, Together, other.
+- warden-core: ProviderKind::Http; ItemSummary.catalog (optional). warden-providers: catalog.rs (load/fetch/
+  update_cache/ui_json), recipe.rs (generic HTTP provider; secret only in auth; https; no redirects).
+- awd catalog [list|show <id>|update [--url]]; awd add --provider <catalog id> (aws-iam still works).
+  Update URL: raw.githubusercontent.com/aivorynet/warden/main/catalog/providers.yaml (file must be on GitHub main).
+- Daemon extension save: calls a provider only when page host or a unique token pattern confirms the hint; else inbox.
+  AddItem/CreateDerived/InboxAccept fill the recipe from the catalog id.
+- Desktop: new step 1 picker (search, groups, rotates/checks/reminder word), fields per provider, JSON key textarea
+  for GCP, "Check for new providers". Inbox select from catalog. Mock screenshots checked at 900x600.
+- Generated files: extension/src/catalog.gen.ts, apps/desktop/ui/src/catalog.gen.ts
+  (UPDATE_CATALOG=1 cargo test -p warden-providers catalog; drift tests fail when stale).
+- Review fixes: rotation decided per item kind (Engine::can_rotate: admin needs rotate, derived needs create);
+  sensitive headers redacted in debug log; old items map kind -> built-in id; unknown inbox hint -> prompt;
+  engine test runs an Http item through rotate + revoke. Anthropic uses Authorization: Bearer (docs 2026).
+- OPEN QUESTIONS for Paul: (1) catalog trust: a fetched catalog can replace a bundled entry's hosts; guard?
+  (2) old builds (2026.11.6) cannot read ProviderKind "http": test only in a scratch vault, update all devices.
+  (3) design approval of the picker (screenshots in session scratchpad).
+- Gates: workspace fmt/clippy/312 tests green; desktop crate clippy green; UI build; extension 21 tests.
+  cargo deny: serde_json + dalek 5 updated; remaining RUSTSEC-2026-0620 on curve25519-dalek 4.1.3 (transitive,
+  nightly-only AVX-512 path; also on main).
+- NOT verified: no real API call for Azure, GCP, OpenRouter, Anthropic, Groq, Replicate; no real-page capture test
+  for the new sites; new picker not run in the real Tauri app; popup not opened in a real browser.
+- Unconfirmed in docs (kept reminder-only): xAI, Mistral, Perplexity management APIs; Gemini/HF verify URLs.
+- Catalog trust guard (2026-12-08, Paul said "continue"): a fetched catalog cannot change the engine or hosts
+  (page hosts + recipe hosts) of a bundled entry, and cannot remove one (catalog::guard). New entries stay.
+- 2026.12.0: version bump (Cargo, package.json, tauri.conf + wix 26.12.0, extension). README lists the new providers.
+  Merged to main, tag v2026.12.0 pushed to GitLab + GitHub.
+NEXT: check the release run; MSIX upload to Partner Center + extension zip upload (Paul); real tests with test
+credentials (Azure app, GCP SA, OpenRouter mgmt key); picker check in the real app.

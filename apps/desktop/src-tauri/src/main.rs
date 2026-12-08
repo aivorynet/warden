@@ -261,6 +261,27 @@ fn open_url(url: String) -> Result<(), String> {
     open::that(url).map_err(|e| e.to_string())
 }
 
+/// The provider catalog for the add form (the newer of the bundled and the fetched copy).
+#[tauri::command]
+fn provider_catalog() -> Result<Value, String> {
+    let paths = aivory_warden::Paths::discover().map_err(|e| e.to_string())?;
+    let cat = warden_providers::catalog::load(Some(&paths.config));
+    Ok(warden_providers::catalog::ui_json(&cat))
+}
+
+/// Fetch the newest provider catalog. Returns `{old, new}` dates.
+#[tauri::command]
+async fn provider_catalog_update() -> Result<Value, String> {
+    let paths = aivory_warden::Paths::discover().map_err(|e| e.to_string())?;
+    let (old, new, _) = warden_providers::catalog::update_cache(
+        &paths.config,
+        warden_providers::catalog::UPDATE_URL,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "old": old, "new": new }))
+}
+
 /// The AI tools that Warden can connect, and their state.
 #[tauri::command]
 async fn mcp_setup_list() -> Result<Vec<Value>, String> {
@@ -362,6 +383,8 @@ fn main() {
             set_app_prefs,
             set_open_at_login,
             open_url,
+            provider_catalog,
+            provider_catalog_update,
             show_main,
             mcp_setup_list,
             mcp_setup_connect,

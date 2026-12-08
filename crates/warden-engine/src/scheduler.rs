@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use std::collections::HashSet;
 use std::time::Duration;
 use tokio::sync::watch;
-use warden_core::{Item, ItemId, ProviderKind, Result, Settings, next_rotation};
+use warden_core::{Item, ItemId, Result, Settings, next_rotation};
 
 fn splitmix(mut x: u64) -> u64 {
     x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -140,8 +140,8 @@ impl Engine {
         self.notify_expiring(now);
         for id in self.due_items(now) {
             let Ok(item) = self.item(&id) else { continue };
-            if item.provider.kind == ProviderKind::Manual {
-                // Only a manual token needs the user. Warden rotates every other one itself.
+            if !self.can_rotate(&item) {
+                // Only a token that Warden cannot renew needs the user. Warden rotates every other one itself.
                 if lock(&self.state).due_notified.insert(id) {
                     self.emit(EngineEvent::Due {
                         item_id: id,
@@ -168,7 +168,7 @@ impl Engine {
             if i.rotator_device != self.device_id || exp <= now {
                 continue;
             }
-            let handled = i.policy.auto_rotate && i.provider.kind != ProviderKind::Manual;
+            let handled = i.policy.auto_rotate && self.can_rotate(&i);
             if handled || now < exp - crate::rotate::delta(i.policy.lead_time) {
                 continue;
             }

@@ -14,6 +14,7 @@ tauri-build = { version = "2", features = [] }
 gethostname = "1"
 aivory-warden = { path = "../../../crates/aivory-warden" }
 warden-core.workspace = true
+warden-providers.workspace = true
 warden-ipc.workspace = true
 warden-verify.workspace = true
 serde.workspace = true

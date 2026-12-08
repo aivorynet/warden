@@ -1,6 +1,7 @@
 // Popup. The token value stays in this module's memory and goes only to the native host.
 
 import { collectPageText } from "./collect.js";
+import { CATALOG } from "./catalog.gen.js";
 import { defaultLabel, detectTokens, preferKnown, maskPair, maskValue, type Candidate, type Provider } from "./detect.js";
 import { ago, originOf, sendToHost, type HostReply, type InboxAdd } from "./host.js";
 import type { Pending } from "./background.js";
@@ -27,6 +28,24 @@ function setMsg(text: string, error = false): void {
 function mask(c: Candidate): string {
   return c.provider === "aws" && c.value.includes(":") ? maskPair(c.value) : maskValue(c.value);
 }
+
+const GROUPS: [string, string][] = [["cloud", "Cloud"], ["code", "Code"], ["ai", "AI"], ["other", "Other"]];
+
+/** Fill the provider list from the catalog, grouped, plus "other". */
+function buildProviderOptions(): void {
+  const sel = $("provider") as HTMLSelectElement;
+  sel.textContent = "";
+  for (const [g, title] of GROUPS) {
+    const entries = CATALOG.providers.filter((p) => p.group === g);
+    if (entries.length === 0) continue;
+    const og = document.createElement("optgroup");
+    og.label = title;
+    for (const e of entries) og.append(new Option(e.label, e.id));
+    sel.append(og);
+  }
+  sel.append(new Option("Other", "other"));
+}
+buildProviderOptions();
 
 function select(c: Candidate): void {
   current = c;

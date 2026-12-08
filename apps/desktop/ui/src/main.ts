@@ -1,4 +1,5 @@
-import { appState, isTauri, listen, call, runDaemon } from "./api.js";
+import { appState, isTauri, listen, call, runDaemon, providerCatalog } from "./api.js";
+import { setCatalog } from "./providers.js";
 import { S, errText, errorScreen } from "./view.js";
 import * as start from "./screens_start.js";
 import * as tok from "./screens_tokens.js";
@@ -137,6 +138,8 @@ window.addEventListener("keydown", (e) => {
 async function boot(): Promise<void> {
   // The tray popup window draws only the popup, without the app shell.
   if (location.hash === "#tray") return void (await tray(root));
+  // The backend has the newest catalog (bundled or fetched). The bundled copy stands in until then.
+  await providerCatalog().then(setCatalog).catch(() => undefined);
   await S.refresh().catch(() => undefined);
   if (isTauri) {
     await listen("navigate", (to: string) => S.go(to));

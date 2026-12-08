@@ -2,7 +2,7 @@ export type Policy = { auto_rotate: boolean; interval: number | null; lead_time:
 export type Sink = { type: string; [k: string]: unknown };
 export type McpPolicy = { allowed_hosts: string[]; header_name: string; header_template: string; run_with_secret: boolean };
 export type ItemKind = { type: "admin" } | { type: "derived"; parent: string };
-export type ProviderKind = "git_lab" | "aws_iam" | "cloudflare" | "open_ai" | "command" | "manual";
+export type ProviderKind = "git_lab" | "aws_iam" | "cloudflare" | "open_ai" | "command" | "manual" | "http";
 export type Provider = { kind: ProviderKind; config: Record<string, unknown> };
 
 export type Item = {
@@ -15,7 +15,7 @@ export type Item = {
 /** The last write result of one place. */
 export type SinkStatus = { last_written_at: string | null; last_error: string | null };
 export type Summary = {
-  id: string; name: string; provider: ProviderKind; kind: ItemKind; expires_at: string | null;
+  id: string; name: string; provider: ProviderKind; catalog?: string | null; kind: ItemKind; expires_at: string | null;
   next_rotation: string | null; sink_count: number; auto_rotate: boolean;
   status: "healthy" | "due" | "rotating" | "failed" | "reminder"; last_error: string | null; next_retry: string | null;
 };
@@ -38,5 +38,17 @@ export type Kit = { secret_key: string; vault: string; device: string; ticket: s
 export type AppState = { daemon_up: boolean; vault_exists: boolean; status: Status | null; error: string | null; computer_name?: string };
 
 export type StampName = "HEALTHY" | "DUE" | "ROTATING" | "FAILED" | "REMINDER";
+
+/** What Warden can do with a provider's tokens. */
+export type CatalogLevel = "rotates" | "checks" | "reminder";
+export type CatalogField = { key: string; label: string; placeholder: string | null; required: boolean };
+/** One provider of the catalog (`catalog/providers.yaml`). */
+export type CatalogEntry = {
+  id: string; label: string; group: "cloud" | "code" | "ai" | "other"; engine: string; kind: ProviderKind; level: CatalogLevel; admin_rotates: boolean; derived_creates: boolean;
+  hosts: string[]; token_page: string | null; note: string | null; fields: CatalogField[];
+  tokens: { name: string; pattern: string; unique: boolean; prefix: string | null }[]; docs: string[];
+  sends_to: string[]; multiline: boolean;
+};
+export type Catalog = { schema: number; updated: string; providers: CatalogEntry[] };
 
 export const DAY = 86400;

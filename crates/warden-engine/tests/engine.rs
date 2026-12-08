@@ -1162,3 +1162,133 @@ async fn rotation_request_on_a_manual_token_is_refused_and_not_a_failure() {
         eng.status(&a)
     );
 }
+
+// ---------- generic HTTP recipe ----------
+
+fn http_engine(e: &Env) -> Engine {
+    let world = e.sinks.clone();
+    Engine::with_config(
+        e.vault.clone(),
+        Arc::new(warden_providers::build),
+        Arc::new(move |s: &SinkSpec| match s {
+            SinkSpec::Dotenv { key, .. } => Ok(Box::new(FakeSink {
+                world: world.clone(),
+                key: key.clone(),
+            }) as Box<dyn Sink>),
+            _ => Err(WardenError::Config("unsupported".into())),
+        }),
+        Settings::default(),
+        e.clock.clone(),
+        &e.journal,
+        e.device,
+        EngineConfig {
+            jitter: 0.0,
+            ..EngineConfig::default()
+        },
+    )
+    .unwrap()
+}
+
+fn put_http(e: &Env, recipe: serde_json::Value) -> ItemId {
+    let id = ItemId::new();
+    let item = Item {
+        id,
+        name: "h".into(),
+        slug: "h".into(),
+        kind: ItemKind::Admin,
+        provider: ProviderRef {
+            kind: ProviderKind::Http,
+            config: serde_json::json!({
+                "catalog": "test", "allow_insecure_loopback": true, "recipe": recipe
+            }),
+        },
+        provider_token_id: Some("k1".into()),
+        expires_at: None,
+        created_at: t0(),
+        rotated_at: None,
+        policy: policy(3600),
+        sinks: vec![SinkSpec::Dotenv {
+            path: "x.env".into(),
+            key: "h-0".into(),
+        }],
+        mcp: McpPolicy::default(),
+        rotator_device: e.device,
+        tags: vec![],
+        sink_status: Vec::new(),
+    };
+    e.vault
+        .lock()
+        .unwrap()
+        .put(
+            item,
+            [("token".to_owned(), SecretValue::new("old-key"))].into(),
+        )
+        .unwrap();
+    id
+}
+
+#[tokio::test]
+async fn http_recipe_rotates_and_the_new_key_revokes_the_old() {
+    use wiremock::matchers::{header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let s = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/me"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+        .mount(&s)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/keys"))
+        .and(header("authorization", "Bearer old-key"))
+        .respond_with(
+            ResponseTemplate::new(201)
+                .set_body_json(serde_json::json!({"key": "new-key", "id": "k2"})),
+        )
+        .expect(1)
+        .mount(&s)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/keys/k1"))
+        .and(header("authorization", "Bearer new-key"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&s)
+        .await;
+    let e = Env::new();
+    let id = put_http(
+        &e,
+        serde_json::json!({
+            "base_url": s.uri(),
+            "auth": {"type": "header", "name": "Authorization"},
+            "verify": {"method": "GET", "path": "/me"},
+            "rotate": {"method": "POST", "path": "/keys", "body": {"name": "{{name}}"},
+                "value": "/key", "id": "/id"},
+            "revoke": {"method": "DELETE", "path": "/keys/{{id}}"}
+        }),
+    );
+    let eng = http_engine(&e);
+    assert!(eng.can_rotate(&e.vault_item(id)));
+    let r = eng.rotate(id).await.unwrap();
+    assert!(r.complete);
+    assert_eq!(e.vault_value(id), "new-key");
+    assert_eq!(e.sink_values(id), ["new-key"]);
+    assert_eq!(e.vault_item(id).provider_token_id.as_deref(), Some("k2"));
+    e.clock.advance(CDuration::hours(1));
+    let rv = eng.run_pending_revokes().await.unwrap();
+    assert!(rv.len() == 1 && rv[0].done, "{rv:?}");
+}
+
+#[tokio::test]
+async fn verify_only_recipe_is_reminder_only() {
+    let e = Env::new();
+    let id = put_http(
+        &e,
+        serde_json::json!({
+            "base_url": "http://127.0.0.1:9",
+            "auth": {"type": "header", "name": "Authorization"},
+            "verify": {"method": "GET", "path": "/me"}
+        }),
+    );
+    let eng = http_engine(&e);
+    assert!(!eng.can_rotate(&e.vault_item(id)));
+}

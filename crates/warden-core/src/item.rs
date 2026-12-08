@@ -33,6 +33,9 @@ pub enum ProviderKind {
     Command,
     /// Reminder only.
     Manual,
+    /// Generic HTTP provider. `ProviderRef.config.recipe` holds the API calls from the
+    /// provider catalog (`catalog/providers.yaml`).
+    Http,
 }
 
 /// Provider type and its configuration.

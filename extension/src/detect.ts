@@ -1,6 +1,9 @@
 // Token detectors and masking. Pure functions, no browser APIs.
 
-export type Provider = "gitlab" | "cloudflare" | "openai" | "aws" | "github" | "other";
+import { CATALOG } from "./catalog.gen.js";
+
+/** A catalog id, or "other". */
+export type Provider = string;
 
 export interface Candidate {
   /** The token text. Keep it in memory only. */
@@ -26,19 +29,41 @@ export function entropy(s: string): number {
   return h;
 }
 
-/** Map a page host name to a provider hint. */
+const hostIs = (h: string, d: string) => h === d || h.endsWith(`.${d}`);
+
+/** Map a page host name to a catalog id. Returns "other" when no entry matches. */
 export function providerFromHost(hostname: string): Provider {
   const h = hostname.toLowerCase();
-  const is = (d: string) => h === d || h.endsWith(`.${d}`);
-  if (is("gitlab.com")) return "gitlab";
-  if (is("cloudflare.com")) return "cloudflare";
-  if (is("openai.com")) return "openai";
-  if (is("aws.amazon.com") || is("amazonaws.com")) return "aws";
-  if (is("github.com")) return "github";
-  return "other";
+  return CATALOG.providers.find((p) => p.hosts.some((d) => hostIs(h, d)))?.id ?? "other";
 }
 
-const KNOWN_PREFIXES = ["glpat-", "sk-admin-", "sk-proj-", "sk-svcacct-", "sk-", "ghp_", "github_pat_", "AKIA"];
+interface Rule {
+  id: string;
+  kind: string;
+  re: RegExp;
+  unique: boolean;
+  prefixLen: number;
+  hosts: string[];
+}
+
+// Longer prefixes first, so "sk-ant-api03-" wins over a bare "sk-". Rules with no prefix come last.
+const RULES: Rule[] = CATALOG.providers
+  .filter((p) => p.id !== "aws")
+  .flatMap((p) =>
+    p.tokens.map((t) => ({
+      id: p.id,
+      kind: t.name,
+      re: new RegExp(`(?<!${NOT_TOKEN_CHAR})(?:${t.pattern})(?!${NOT_TOKEN_CHAR})`, "g"),
+      unique: t.unique,
+      prefixLen: t.prefix?.length ?? 0,
+      hosts: p.hosts,
+    })),
+  )
+  .sort((x, y) => y.prefixLen - x.prefixLen);
+
+const KNOWN_PREFIXES = [
+  ...new Set(CATALOG.providers.flatMap((p) => p.tokens.map((t) => t.prefix).filter((x): x is string => !!x))),
+].sort((a, b) => b.length - a.length);
 
 /**
  * Mask a value. Show a known prefix and the last 4 characters.
@@ -92,37 +117,15 @@ function findAws(text: string): Candidate[] {
 export function detectTokens(text: string, hostname: string): Candidate[] {
   const t = text.slice(0, MAX_TEXT);
   const found: Candidate[] = [];
-  const add = (re: RegExp, provider: Provider, kind: string) => {
-    for (const value of matches(t, re)) found.push({ value, provider, kind });
-  };
-
-  // Newer GitLab tokens end in `.<version>.<checksum>`, for example `glpat-<payload>.01.<9 chars>`.
-  add(
-    new RegExp(
-      `(?<!${NOT_TOKEN_CHAR})glpat-[A-Za-z0-9_-]{20,}(?:\\.[0-9a-z]{2}\\.[0-9a-z]{6,12})?(?!${NOT_TOKEN_CHAR}|\\.[0-9a-z])`,
-      "g",
-    ),
-    "gitlab",
-    "GitLab access token",
-  );
-  add(
-    new RegExp(`(?<![A-Za-z0-9])sk-(?:admin-|proj-|svcacct-)?[A-Za-z0-9_-]{20,}(?!${NOT_TOKEN_CHAR})`, "g"),
-    "openai",
-    "OpenAI API key",
-  );
-  add(new RegExp(`(?<!${NOT_TOKEN_CHAR})ghp_[A-Za-z0-9]{36}(?![A-Za-z0-9])`, "g"), "github", "GitHub personal access token");
-  add(new RegExp(`(?<!${NOT_TOKEN_CHAR})github_pat_[A-Za-z0-9_]{50,}(?!${NOT_TOKEN_CHAR})`, "g"), "github", "GitHub fine-grained token");
-  found.push(...findAws(t));
-
   const host = hostname.toLowerCase();
-  if (host === "dash.cloudflare.com") {
-    const re = new RegExp(`(?<!${NOT_TOKEN_CHAR})${NOT_TOKEN_CHAR}{40}(?!${NOT_TOKEN_CHAR})`, "g");
-    for (const value of matches(t, re)) {
-      if (classes(value) >= 2 && entropy(value) >= 3.5 && !value.includes("--")) {
-        found.push({ value, provider: "cloudflare", kind: "Cloudflare API token" });
-      }
+  for (const r of RULES) {
+    if (!r.unique && !r.hosts.some((d) => hostIs(host, d))) continue;
+    for (const value of matches(t, r.re)) {
+      if (r.id === "cloudflare" && !(classes(value) >= 2 && entropy(value) >= 3.5 && !value.includes("--"))) continue;
+      found.push({ value, provider: r.id, kind: r.kind });
     }
   }
+  found.push(...findAws(t));
 
   const known = found.map((c) => c.value);
   const genericRe = /(?<![A-Za-z0-9_\-+/=.:])[A-Za-z0-9_\-+/=]{32,256}(?![A-Za-z0-9_\-+/=.])/g;

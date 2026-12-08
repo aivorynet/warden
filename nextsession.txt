@@ -268,6 +268,8 @@ PROVIDER CATALOG (branch provider-catalog, 2026-12-07, NOT committed; Paul appro
 - Catalog trust guard (2026-12-08, Paul said "continue"): a fetched catalog cannot change the engine or hosts
   (page hosts + recipe hosts) of a bundled entry, and cannot remove one (catalog::guard). New entries stay.
 - 2026.12.0: version bump (Cargo, package.json, tauri.conf + wix 26.12.0, extension). README lists the new providers.
-  Merged to main, tag v2026.12.0 pushed to GitLab + GitHub.
+  Merged to main, tag v2026.12.0 pushed to GitLab + GitHub. Release run 48001121620 green (18 assets).
+  CI green again on 5bb5c0d (packaged tests Windows-only; deny ignores RUSTSEC-2026-0620).
+  Built: dist/aivory-warden-2026.12.0-x64.msix, extension/store/save-to-warden-2026.12.0.zip (not uploaded).
 NEXT: check the release run; MSIX upload to Partner Center + extension zip upload (Paul); real tests with test
 credentials (Azure app, GCP SA, OpenRouter mgmt key); picker check in the real app.

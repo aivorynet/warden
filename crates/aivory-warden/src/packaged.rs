@@ -43,7 +43,8 @@ pub fn stable_exe(exe: PathBuf) -> PathBuf {
         .unwrap_or(exe)
 }
 
-#[cfg(test)]
+// The tests use Windows paths; MSIX packages exist only on Windows.
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 

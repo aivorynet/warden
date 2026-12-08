@@ -272,6 +272,6 @@ PROVIDER CATALOG (branch provider-catalog, 2026-12-07, NOT committed; Paul appro
   CI green again on 5bb5c0d (packaged tests Windows-only; deny ignores RUSTSEC-2026-0620).
   Built: dist/aivory-warden-2026.12.0-x64.msix, extension/store/save-to-warden-2026.12.0.zip.
   MS Store submission 5: MSIX 2026.12.0 uploaded + validated (draft); Paul clicks "Submit for certification".
-  Edge Add-ons: zip 2026.12.0 uploaded + verified (was 2026.11.1); Paul clicks "Publish". Chrome Web Store: Paul uploads.
+  2026-12-08: all three submitted by Paul (MS Store submission 5, Edge Add-ons 2026.12.0, Chrome Web Store 2026.12.0).
 NEXT: check the release run; MSIX upload to Partner Center + extension zip upload (Paul); real tests with test
 credentials (Azure app, GCP SA, OpenRouter mgmt key); picker check in the real app.

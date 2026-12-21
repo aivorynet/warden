@@ -5,6 +5,7 @@
 
 mod daemon;
 mod prefs;
+mod review;
 mod tray;
 
 use daemon::Daemon;
@@ -253,6 +254,32 @@ fn show_main(app: AppHandle, route: Option<String>) {
     }
 }
 
+/// Path of the rating request state, next to the app preferences.
+struct ReviewPath(PathBuf);
+
+/// True when the running binary comes from the Microsoft Store package.
+fn store_build() -> bool {
+    cfg!(windows)
+        && std::env::current_exe().is_ok_and(|exe| aivory_warden::packaged::is_packaged(&exe))
+}
+
+/// True when the window shall show the rating request now.
+#[tauri::command]
+fn review_due(path: State<'_, ReviewPath>) -> bool {
+    review::take(
+        &path.0,
+        store_build(),
+        chrono::Utc::now(),
+        env!("CARGO_PKG_VERSION"),
+    )
+}
+
+/// Open the review page in the Microsoft Store.
+#[tauri::command]
+fn open_store_review() -> Result<(), String> {
+    open::that(review::REVIEW_LINK).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
     if !url.starts_with("https://") {
@@ -346,13 +373,16 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let store = match aivory_warden::Paths::discover() {
+    let (store, review_path) = match aivory_warden::Paths::discover() {
         Ok(p) => {
             let path = prefs::path(&p.config);
-            PrefStore {
+            let review_path = review::path(&p.config);
+            review::remember_first_seen(&review_path, chrono::Utc::now());
+            let store = PrefStore {
                 prefs: Mutex::new(Prefs::load(&path)),
                 path,
-            }
+            };
+            (store, ReviewPath(review_path))
         }
         Err(e) => {
             eprintln!("aivory-warden-desktop: {e}");
@@ -369,6 +399,7 @@ fn main() {
         ))
         .manage(daemon)
         .manage(store)
+        .manage(review_path)
         .invoke_handler(tauri::generate_handler![
             app_state,
             daemon_call,
@@ -383,6 +414,8 @@ fn main() {
             set_app_prefs,
             set_open_at_login,
             open_url,
+            review_due,
+            open_store_review,
             provider_catalog,
             provider_catalog_update,
             show_main,

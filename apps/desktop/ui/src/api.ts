@@ -77,6 +77,9 @@ export const mcpSetupConnect = (ids: string[]): Promise<ConnectResult[]> =>
 export const mcpSetupRemove = (id: string): Promise<void> =>
   isTauri ? invoke("mcp_setup_remove", { id }) : mockCall({ type: "mcp_setup_remove", id }).then(() => undefined);
 export const listDevices =async (): Promise<Device[]> => (await call<{ devices: Device[] }>({ type: "list_devices" })).devices;
+/** True when the Store build shall ask for a rating now. It asks once per version. */
+export const reviewDue = (): Promise<boolean> => (isTauri ? invoke("review_due") : Promise.resolve(false));
+export const openStoreReview = (): Promise<void> => (isTauri ? invoke("open_store_review") : Promise.resolve());
 export const openUrl = (url: string): Promise<void> => {
   if (isTauri) return invoke("open_url", { url });
   window.open(url, "_blank", "noopener");

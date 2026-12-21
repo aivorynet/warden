@@ -2,6 +2,7 @@
 import { h, replace, type Child } from "./dom.js";
 import { call, openUrl } from "./api.js";
 import { inlineConfirm, placePicker } from "./place.js";
+import { offerReview } from "./review.js";
 import {
   S, btn, days, errText, fmtDate, fmtDateTime, frame, listHead, listPane, moreMenu, relTime, sec, shortId, slugify, stampOf, stat, switchLine, toast,
 } from "./view.js";
@@ -150,6 +151,7 @@ async function detailPane(root: HTMLElement, sum: Summary): Promise<Child[]> {
     try {
       await call({ type: "rotate_now", item: id });
       toast("ok", "ROTATED", `${it.name}: the new value is written.`);
+      void offerReview();
     } catch (e) {
       toast("bad", "ROTATION FAILED", `${it.name}: ${errText(e)}`);
     }

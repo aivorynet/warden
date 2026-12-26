@@ -71,6 +71,17 @@ async fn framing_round_trip_and_add() {
 }
 
 #[tokio::test]
+async fn an_older_daemon_gets_no_fields() {
+    // `Fake` is a daemon that does not say that it reads fields.
+    let msg = json!({"type":"inbox_add","origin":"https://docs.example.com","label":"gl","value":"glpat-FAKE0000000000000000","provider_hint":"gitlab","fields":{"base_url":"https://gitlab.com/api/v4"}});
+    let (res, replies, calls) = exchange(framed(&msg).await).await;
+    assert!(res.is_ok());
+    assert_eq!(replies[0]["code"], "outdated");
+    assert!(replies[0].get("accepts_fields").is_none());
+    assert!(calls.is_empty());
+}
+
+#[tokio::test]
 async fn list_forwarded() {
     let (_, replies, _) = exchange(framed(&json!({"type":"inbox_list"})).await).await;
     assert_eq!(replies[0]["type"], "inbox");
@@ -190,11 +201,12 @@ impl Upstream for Saver {
                 origin,
                 label,
                 provider_hint,
+                fields,
                 secret,
                 ..
             } => {
                 self.0.lock().unwrap().push(format!(
-                    "{origin}|{label}|{}|{}",
+                    "{origin}|{label}|{}|{}|{fields:?}",
                     provider_hint.unwrap_or_default(),
                     secret.expose()
                 ));
@@ -211,13 +223,16 @@ impl Upstream for Saver {
     fn can_extension_save(&self) -> bool {
         true
     }
+    fn accepts_fields(&self) -> bool {
+        true
+    }
 }
 
 #[tokio::test]
 async fn inbox_add_becomes_extension_save_with_the_capability() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let s2 = seen.clone();
-    let msg = json!({"type":"inbox_add","origin":"https://gitlab.example.com","label":"gl","value":"glpat-FAKE0000000000000000","provider_hint":"gitlab"});
+    let msg = json!({"type":"inbox_add","origin":"https://gitlab.example.com","label":"gl","value":"glpat-FAKE0000000000000000","provider_hint":"gitlab","fields":{"base_url":"https://gl.example.org/api/v4","n":1}});
     let input = framed(&msg).await;
     let mut out = Vec::new();
     run(&input[..], &mut out, move || {
@@ -230,11 +245,14 @@ async fn inbox_add_becomes_extension_save_with_the_capability() {
     let reply: Value =
         serde_json::from_slice(&read_message(&mut r).await.unwrap().unwrap()).unwrap();
     assert_eq!(reply["type"], "extension_saved");
+    assert_eq!(reply["accepts_fields"], true);
     assert_eq!(reply["name"], "gl");
     assert!(reply["item"].is_string());
     assert!(!reply.to_string().contains("FAKE0000"));
     assert_eq!(
         *seen.lock().unwrap(),
-        ["https://gitlab.example.com|gl|gitlab|glpat-FAKE0000000000000000"]
+        [
+            "https://gitlab.example.com|gl|gitlab|glpat-FAKE0000000000000000|{\"base_url\": \"https://gl.example.org/api/v4\"}"
+        ]
     );
 }

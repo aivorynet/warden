@@ -26,6 +26,7 @@ pub use register::{
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -53,6 +54,10 @@ pub trait Upstream: Send {
     fn can_extension_save(&self) -> bool {
         false
     }
+    /// True when the daemon reads provider fields. The default is false.
+    fn accepts_fields(&self) -> bool {
+        false
+    }
 }
 
 #[async_trait]
@@ -62,6 +67,9 @@ impl Upstream for Client {
     }
     fn can_extension_save(&self) -> bool {
         self.capabilities().contains(&Capability::ExtensionAdd)
+    }
+    fn accepts_fields(&self) -> bool {
+        Client::accepts_fields(self)
     }
 }
 
@@ -112,6 +120,16 @@ fn parse_date(s: &str) -> Option<chrono::DateTime<chrono::Utc>> {
         .map(|t| t.and_utc())
 }
 
+/// Read the provider fields of a message. Skips values that are not text.
+fn parse_fields(msg: &Value) -> BTreeMap<String, String> {
+    msg.get("fields")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+        .collect()
+}
+
 /// Translate one browser message into a daemon request.
 fn to_request(msg: &Value) -> Result<Request, Value> {
     match str_field(msg, "type") {
@@ -135,6 +153,7 @@ fn to_request(msg: &Value) -> Result<Request, Value> {
                 value: SecretValue::new(value),
                 provider_hint: str_field(msg, "provider_hint").map(str::to_owned),
                 expires_at: str_field(msg, "expires_at").and_then(parse_date),
+                fields: parse_fields(msg),
             })
         }
         _ => Err(error_value("unsupported", "message type is not supported")),
@@ -178,13 +197,19 @@ where
             }
             Err(e) => return Err(e),
         };
-        let reply = match serde_json::from_slice::<Value>(&bytes) {
+        let mut reply = match serde_json::from_slice::<Value>(&bytes) {
             Err(_) => error_value("bad_request", "message is not valid JSON"),
             Ok(msg) => match to_request(&msg) {
                 Err(reply) => reply,
                 Ok(req) => dispatch(&mut upstream, &connect, req).await,
             },
         };
+        // The popup sends provider fields only when both the host and the daemon read them.
+        if upstream.as_ref().is_some_and(Upstream::accepts_fields)
+            && let Some(m) = reply.as_object_mut()
+        {
+            m.insert("accepts_fields".into(), Value::Bool(true));
+        }
         write_message(&mut stdout, &reply).await?;
     }
 }
@@ -204,6 +229,17 @@ where
     let Some(conn) = upstream.as_mut() else {
         return error_value("unavailable", "Warden daemon is not reachable");
     };
+    // An older daemon drops the fields and takes the GitLab server from the page, so the token
+    // could go to the wrong server.
+    if let Request::InboxAdd { fields, .. } = &req
+        && !fields.is_empty()
+        && !conn.accepts_fields()
+    {
+        return error_value(
+            "outdated",
+            "The running Warden app is older than 2026.12.1. Restart it, then save again.",
+        );
+    }
     let req = match req {
         Request::InboxAdd {
             origin,
@@ -211,11 +247,13 @@ where
             value,
             provider_hint,
             expires_at,
+            fields,
         } if conn.can_extension_save() => Request::ExtensionSave {
             origin,
             label,
             provider_hint,
             expires_at,
+            fields,
             secret: value,
         },
         other => other,

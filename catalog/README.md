@@ -6,7 +6,7 @@
 |---|---|
 | Daemon (`awd`, service) | `engine`, `http` (the API calls), `tokens` + `hosts` (checks before it sends a token) |
 | Desktop app | `label`, `group`, `fields`, `note`, `token_page`; the provider list in "New token" |
-| Browser extension | `hosts`, `tokens` (finds tokens on the page) |
+| Browser extension | `hosts`, `tokens` (finds tokens on the page); `label`, `group`, `fields` (the form) |
 
 ## How an update reaches users
 

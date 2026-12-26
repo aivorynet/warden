@@ -1,6 +1,7 @@
 // Service worker. Capture runs only after a click on the context menu entry.
 
 import { detectSelection, type Candidate } from "./detect.js";
+import { DraftStore, type Draft } from "./draft.js";
 import { originOf, selectionUrl } from "./host.js";
 
 const MENU_ID = "save-selection";
@@ -13,6 +14,21 @@ export interface Pending {
 
 // Held in memory only. The service worker never writes a value to chrome.storage.
 let pending: Pending | null = null;
+const drafts = new DraftStore();
+let keepAlive: ReturnType<typeof setInterval> | undefined;
+
+/** The browser stops an idle service worker after 30 s. Stay awake while a draft waits (5 min at most). */
+function holdDrafts(): void {
+  if (keepAlive !== undefined) return;
+  keepAlive = setInterval(() => {
+    if (drafts.purge()) {
+      void chrome.runtime.getPlatformInfo();
+      return;
+    }
+    clearInterval(keepAlive);
+    keepAlive = undefined;
+  }, 20_000);
+}
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.create({ id: MENU_ID, title: "Save selection to Warden", contexts: ["selection"] });
@@ -36,13 +52,20 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   }
 });
 
-chrome.runtime.onMessage.addListener((msg: { type?: string }, sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg: { type?: string; origin?: string; draft?: Draft }, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id) return false;
   if (msg.type === "take_pending") {
     const p = pending;
     pending = null;
     void chrome.action.setBadgeText({ text: "" });
     sendResponse(p);
+  } else if (msg.type === "draft_put" && msg.origin && msg.draft) {
+    drafts.put(msg.origin, msg.draft);
+    holdDrafts();
+  } else if (msg.type === "draft_get" && msg.origin) {
+    sendResponse(drafts.get(msg.origin));
+  } else if (msg.type === "draft_clear" && msg.origin) {
+    drafts.clear(msg.origin);
   }
   return false;
 });

@@ -182,6 +182,9 @@ pub struct InboxEntry {
     /// End date that the user entered.
     #[serde(default)]
     pub expires_at: Option<DateTime<Utc>>,
+    /// Provider fields that the user entered (tenant id, server URL, ...). Never a secret.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fields: BTreeMap<String, String>,
 }
 
 /// Coffee reminder state.
@@ -327,6 +330,9 @@ pub enum Request {
         /// End date that the user entered.
         #[serde(default)]
         expires_at: Option<DateTime<Utc>>,
+        /// Provider fields that the user entered (tenant id, server URL, ...). Never a secret.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        fields: BTreeMap<String, String>,
     },
     /// Save a token that the user confirmed in the browser extension popup.
     ///
@@ -343,6 +349,9 @@ pub enum Request {
         /// End date that the user entered.
         #[serde(default)]
         expires_at: Option<DateTime<Utc>>,
+        /// Provider fields that the user entered (tenant id, server URL, ...). Never a secret.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        fields: BTreeMap<String, String>,
         /// The captured value.
         #[serde(serialize_with = "expose::serialize")]
         secret: SecretValue,
@@ -534,6 +543,24 @@ mod tests {
     }
 
     #[test]
+    fn fields_are_optional_on_the_wire() {
+        // An older extension host sends no fields, and an older daemon must not see an empty map.
+        let old = r#"{"type":"extension_save","origin":"o","label":"l","secret":"v"}"#;
+        let r: Request = serde_json::from_str(old).unwrap();
+        let Request::ExtensionSave { fields, .. } = &r else {
+            panic!("wrong request");
+        };
+        assert!(fields.is_empty());
+        assert!(!serde_json::to_string(&r).unwrap().contains("fields"));
+        let entry = format!(
+            r#"{{"id":"{}","origin":"o","label":"l","captured_at":"2026-12-26T00:00:00Z"}}"#,
+            InboxId::new()
+        );
+        let e: InboxEntry = serde_json::from_str(&entry).unwrap();
+        assert!(e.fields.is_empty());
+    }
+
+    #[test]
     fn capabilities() {
         let add = Request::InboxAdd {
             origin: "o".into(),
@@ -541,6 +568,7 @@ mod tests {
             value: SecretValue::new("v"),
             provider_hint: None,
             expires_at: None,
+            fields: BTreeMap::new(),
         };
         assert!(Capability::InboxWrite.allows(&add));
         assert!(!Capability::InboxWrite.allows(&Request::ListItems));
@@ -549,6 +577,7 @@ mod tests {
             label: "l".into(),
             provider_hint: None,
             expires_at: None,
+            fields: BTreeMap::new(),
             secret: SecretValue::new("v"),
         };
         assert!(Capability::ExtensionAdd.allows(&save));

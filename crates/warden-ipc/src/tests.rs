@@ -285,6 +285,7 @@ async fn oversize_frame_refused() {
         value: SecretValue::new("a".repeat(MAX_FRAME + 1)),
         provider_hint: None,
         expires_at: None,
+        fields: Default::default(),
     };
     assert!(c.call(big).await.is_err());
 
@@ -300,7 +301,18 @@ async fn oversize_frame_refused() {
     .unwrap();
     assert!(matches!(
         read_msg::<_, HelloReply>(&mut raw).await.unwrap(),
-        HelloReply::Accepted { .. }
+        HelloReply::Accepted {
+            accepts_fields: true,
+            ..
+        }
+    ));
+    // A daemon before 2026.12.1 does not send the flag.
+    assert!(matches!(
+        serde_json::from_str(r#"{"type":"accepted","capabilities":[]}"#).unwrap(),
+        HelloReply::Accepted {
+            accepts_fields: false,
+            ..
+        }
     ));
     raw.write_all(&((MAX_FRAME as u32) + 1).to_be_bytes())
         .await

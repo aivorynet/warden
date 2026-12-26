@@ -17,20 +17,27 @@
 
   <section class="capture">
     <div class="field"><span class="lbl">Page</span><span id="page" class="mono small">-</span></div>
-    <button id="scan" type="button" class="secondary">Scan this page</button>
+    <div class="grid">
+      <button id="scan" type="button" class="secondary">Scan this page</button>
+      <button id="manual" type="button" class="secondary">Enter it yourself</button>
+    </div>
     <p id="msg" class="note" role="status"></p>
     <div id="cands" class="cands" hidden></div>
     <form id="form" hidden>
-      <div class="field"><span class="lbl">Value found on this page</span><span id="masked" class="box mono">-</span></div>
-      <label class="field"><span class="lbl">Name</span><input id="label" class="box mono" required maxlength="80" autocomplete="off"></label>
+      <label class="field"><span class="lbl">Type</span><select id="provider" class="box"></select></label>
+      <div id="found" class="field">
+        <span class="lbl lblrow">Value found on this page <button id="edit" type="button" class="link">Change</button></span>
+        <span id="masked" class="box mono">-</span>
+      </div>
+      <div id="typed" class="fields" hidden></div>
+      <div id="fields" class="fields" hidden></div>
+      <p id="fieldnote" class="note" hidden>You can leave a field empty. The token then waits in the inbox, and you complete it in the Warden app.</p>
       <div class="grid">
-        <label class="field"><span class="lbl">Provider</span>
-          <select id="provider" class="box"></select>
-        </label>
+        <label class="field"><span class="lbl">Name</span><input id="label" class="box mono" required maxlength="80" autocomplete="off"></label>
         <label class="field"><span class="lbl">Expires</span><input id="expires" type="date" class="box"></label>
       </div>
-      <button id="send" type="submit" class="primary">Send to inbox</button>
-      <p class="note">You confirm the token in the Warden app. The page cannot add tokens by itself.</p>
+      <button id="send" type="submit" class="primary">Save to Warden</button>
+      <p class="note">Warden checks the token with its provider. A token that it cannot check goes to the inbox.</p>
     </form>
   </section>
 

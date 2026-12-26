@@ -275,3 +275,17 @@ PROVIDER CATALOG (branch provider-catalog, 2026-12-07, NOT committed; Paul appro
   2026-12-08: all three submitted by Paul (MS Store submission 5, Edge Add-ons 2026.12.0, Chrome Web Store 2026.12.0).
 NEXT: check the release run; MSIX upload to Partner Center + extension zip upload (Paul); real tests with test
 credentials (Azure app, GCP SA, OpenRouter mgmt key); picker check in the real app.
+
+MANUAL ENTRY IN THE EXTENSION (2026.12.1, 2026-12-26; Paul approved the `fields` map in warden-core):
+- Popup: "Enter it yourself", "Change" for a found value, type list drives the inputs (AWS two inputs, GCP text box,
+  catalog fields for Azure, GitLab, OpenAI). The form opens when a scan or a selection has no token.
+- Request::InboxAdd, Request::ExtensionSave and InboxEntry have an optional `fields` map (never a secret). The daemon
+  keeps only the keys that the catalog entry declares. Typed GitLab server wins over the page origin. MCP: fields dropped.
+- A missing required field sends the token to the inbox with the other fields; desktop and `awd inbox accept` fill them in.
+- IPC handshake (warden-ipc HelloReply) and host replies carry `accepts_fields`. The host and the popup refuse to send
+  fields to an older daemon: that daemon takes the GitLab server from the page.
+- A type picked by hand on a foreign page still goes to the inbox when nothing confirms it (Catalog::confirmed).
+- p521 0.14.1 (RUSTSEC-2026-0662), yanked serde and pin-project-lite replaced.
+- Tested: Rust workspace tests, extension tests, popup driven in headless Edge with a stubbed chrome API.
+  NOT tested: the installed extension with the real native host.
+- Draft: the service worker keeps the form in memory per page origin, 5 minutes at most.

@@ -24,7 +24,7 @@ export type Draft = {
   policy: Policy; sinks: Sink[]; mcp: McpPolicy; tags: string[];
 };
 export type Status = { version: string; locked: boolean; device_id: string; item_count: number; inbox_count: number; secret_key_stored?: boolean };
-export type InboxEntry = { id: string; origin: string; label: string; captured_at: string; provider_hint?: string | null; expires_at?: string | null };
+export type InboxEntry = { id: string; origin: string; label: string; captured_at: string; provider_hint?: string | null; expires_at?: string | null; fields?: Record<string, string> };
 export type Coffee = { paid_year: number | null; reminder_due: boolean; link: string; pledged: boolean; ticket: string; price_label: string };
 export type Audit = { at: string; device: string; item: string | null; action: string; detail: string };
 /** Preferences of the desktop app on this computer, and the two login entries. */

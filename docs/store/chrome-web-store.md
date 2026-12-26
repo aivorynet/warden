@@ -24,9 +24,10 @@ You just created a token on a provider page. Click the Warden icon. The extensio
 shows it masked, and sends it to the Warden inbox on your computer. You accept it in the Warden app, and Warden
 rotates it from then on. No copy and paste, no token in your clipboard history.
 
+- Wrong type or no token found? Type the token in yourself, choose the type and fill its fields.
 - Reads a page only when you click "Scan this page" or "Save selection to Warden".
 - Sends the token only to the Warden app on the same computer (native messaging). No network request.
-- Stores nothing in the browser.
+- Writes nothing to the browser storage. An unsaved form stays in memory for 5 minutes at most.
 - Open source (MIT): https://github.com/aivorynet/warden
 
 Needs the Aivory Warden desktop app or CLI (Windows, macOS, Linux). Install it first:

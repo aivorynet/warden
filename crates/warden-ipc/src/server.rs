@@ -107,6 +107,7 @@ async fn handshake(stream: &mut BoxedStream, ctx: &Ctx) -> Option<(Session, Clie
     let reply = match &session {
         Some((s, _)) => HelloReply::Accepted {
             capabilities: s.capabilities().to_vec(),
+            accepts_fields: true,
         },
         None => HelloReply::Refused {
             message: "client is not paired".into(),

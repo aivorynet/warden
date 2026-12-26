@@ -169,7 +169,7 @@ export function siteLabel(hostname: string): string | null {
 
 /** Default item name. A known provider names it. Otherwise the site does. */
 export function defaultLabel(provider: Provider, hostname?: string): string {
-  if (provider !== "other") return `${provider}-token`;
+  if (provider !== "other" && provider !== "manual") return `${provider}-token`;
   const site = hostname ? siteLabel(hostname) : null;
   return site ? `${site}-token` : "token";
 }

@@ -5,6 +5,7 @@ use crate::paths::Paths;
 use crate::store::{self, InboxStore, NewInbox, PairingFile};
 use async_trait::async_trait;
 use chrono::Utc;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -216,6 +217,27 @@ fn extension_provider_config(
         return m;
     }
     serde_json::Map::new()
+}
+
+/// Keep the fields that the catalog entry of `hint` declares, trimmed and not empty.
+///
+/// The inbox file keeps fields as plain text, so an undeclared key never gets there.
+fn clean_fields(
+    cat: &warden_providers::catalog::Catalog,
+    hint: Option<&str>,
+    fields: BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    const MAX_FIELD: usize = 2048;
+    let Some(entry) = hint.and_then(|h| cat.find(h)) else {
+        return BTreeMap::new();
+    };
+    fields
+        .into_iter()
+        .map(|(k, v)| (k, v.trim().to_owned()))
+        .filter(|(k, v)| {
+            !v.is_empty() && v.len() <= MAX_FIELD && entry.fields.iter().any(|f| f.key == *k)
+        })
+        .collect()
 }
 
 /// Slug for a name: lower case letters and digits, other characters become `-`, at most 40.
@@ -1275,6 +1297,7 @@ impl Daemon {
         label: String,
         provider_hint: Option<String>,
         expires_at: Option<chrono::DateTime<Utc>>,
+        fields: BTreeMap<String, String>,
         secret: SecretValue,
     ) -> Response {
         if let Err(r) = self.require() {
@@ -1287,6 +1310,7 @@ impl Daemon {
         let cat = warden_providers::catalog::load(Some(&self.paths.config));
         let host = origin_host(&origin);
         let hint = provider_hint.clone().unwrap_or_default();
+        let fields = clean_fields(&cat, provider_hint.as_deref(), fields);
         let manual = || cat.find("manual");
         let entry = match cat.find(&hint) {
             // A reminder entry sends nothing anywhere, so the hint is enough.
@@ -1295,15 +1319,28 @@ impl Daemon {
             Some(_) => cat.confirmed(&hint, secret.expose(), host.as_deref()),
             None => manual(),
         };
-        // An entry with required fields (tenant id, ...) cannot come from a page alone.
+        // What the user typed wins over what the page origin gives.
+        let values = |kind| {
+            let mut m = extension_provider_config(kind, &origin);
+            m.extend(fields.iter().map(|(k, v)| (k.clone(), v.clone().into())));
+            m
+        };
+        // An entry with required fields (tenant id, ...) needs them from the user.
         let made = entry.and_then(|e| {
-            e.provider_ref(&extension_provider_config(e.engine.kind(), &origin))
+            e.provider_ref(&values(e.engine.kind()))
                 .ok()
                 .map(|p| (e, p))
         });
         let Some((entry, mut provider)) = made else {
             // Nothing confirms the hint, or fields are missing. Let the user decide.
-            return match self.inbox_add(origin, label.clone(), secret, provider_hint, expires_at) {
+            return match self.inbox_add(
+                origin,
+                label.clone(),
+                secret,
+                provider_hint,
+                expires_at,
+                fields,
+            ) {
                 Response::InboxAdded { id } => Response::ExtensionSaved {
                     name: label,
                     provider: hint,
@@ -1317,7 +1354,7 @@ impl Daemon {
         // The page gives the GitLab server even though the catalog field is optional.
         if let (Some(m), Some(b)) = (
             provider.config.as_object_mut(),
-            extension_provider_config(kind, &origin).remove("base_url"),
+            values(kind).remove("base_url"),
         ) {
             m.insert("base_url".into(), b);
         }
@@ -1345,6 +1382,7 @@ impl Daemon {
                         secret,
                         provider_hint,
                         expires_at,
+                        fields,
                     ) {
                         Response::InboxAdded { id } => Response::ExtensionSaved {
                             name: label,
@@ -1403,17 +1441,21 @@ impl Daemon {
         value: SecretValue,
         provider_hint: Option<String>,
         expires_at: Option<chrono::DateTime<Utc>>,
+        fields: BTreeMap<String, String>,
     ) -> Response {
         let u = match self.require() {
             Ok(u) => u,
             Err(r) => return r,
         };
         let key = *lock(&u.vault).export_vault_key();
+        let cat = warden_providers::catalog::load(Some(&self.paths.config));
+        let fields = clean_fields(&cat, provider_hint.as_deref(), fields);
         let meta = NewInbox {
             origin,
             label,
             provider_hint,
             expires_at,
+            fields,
         };
         match self.inbox.add(&key, meta, &value) {
             Ok(id) => Response::InboxAdded { id },
@@ -1546,23 +1588,26 @@ impl Handler for Daemon {
                 value,
                 provider_hint,
                 expires_at,
+                fields,
             } => {
-                // An MCP client cannot claim a browser origin.
+                // An MCP client cannot claim a browser origin and cannot set provider fields.
                 let mcp = session
                     .capabilities()
                     .iter()
                     .any(|c| matches!(c, Capability::McpUse | Capability::McpAdmin));
                 let origin = if mcp { format!("mcp:{origin}") } else { origin };
-                self.inbox_add(origin, label, value, provider_hint, expires_at)
+                let fields = if mcp { BTreeMap::new() } else { fields };
+                self.inbox_add(origin, label, value, provider_hint, expires_at, fields)
             }
             Request::ExtensionSave {
                 origin,
                 label,
                 provider_hint,
                 expires_at,
+                fields,
                 secret,
             } => {
-                self.extension_save(origin, label, provider_hint, expires_at, secret)
+                self.extension_save(origin, label, provider_hint, expires_at, fields, secret)
                     .await
             }
             Request::InboxAccept { id, mut draft } => match self.with_recipe(&mut draft) {
@@ -2057,6 +2102,7 @@ mod tests {
             "My Token".into(),
             Some(hint.into()),
             None,
+            BTreeMap::new(),
             SecretValue::new("glpat-FAKE0000000000000000"),
         )
         .await
@@ -2135,6 +2181,82 @@ mod tests {
         assert!(lock(&u.vault).items().is_empty());
     }
 
+    fn fields(kv: &[(&str, &str)]) -> BTreeMap<String, String> {
+        kv.iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn extension_save_uses_the_typed_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let (d, seen) = save_daemon(dir.path(), true).await;
+        // A typed server wins over the page origin. An undeclared key does not reach the config.
+        let r = d
+            .extension_save(
+                "https://docs.example.com".into(),
+                "gl".into(),
+                Some("gitlab".into()),
+                None,
+                fields(&[
+                    ("base_url", " https://gl.example.org/api/v4 "),
+                    ("recipe", "x"),
+                ]),
+                SecretValue::new("glpat-FAKE0000000000000000"),
+            )
+            .await;
+        assert!(
+            matches!(r, Response::ExtensionSaved { item: Some(_), .. }),
+            "{r:?}"
+        );
+        assert_eq!(
+            lock(&seen)[0],
+            serde_json::json!({"base_url": "https://gl.example.org/api/v4", "catalog": "gitlab"})
+        );
+        // A type with required fields goes straight to the vault when all of them are there.
+        let r = d
+            .extension_save(
+                "https://entra.microsoft.com".into(),
+                "az".into(),
+                Some("azure-entra".into()),
+                None,
+                fields(&[("tenant_id", "t"), ("client_id", "c"), ("object_id", "o")]),
+                SecretValue::new("fixture-azure-value"),
+            )
+            .await;
+        assert!(
+            matches!(r, Response::ExtensionSaved { item: Some(_), .. }),
+            "{r:?}"
+        );
+        assert_eq!(lock(&seen)[1]["tenant_id"], "t");
+    }
+
+    #[tokio::test]
+    async fn extension_save_keeps_the_fields_in_the_inbox() {
+        let dir = tempfile::tempdir().unwrap();
+        let (d, seen) = save_daemon(dir.path(), true).await;
+        // client_id and object_id are missing, so the token waits with what the user typed.
+        let r = d
+            .extension_save(
+                "https://entra.microsoft.com".into(),
+                "az".into(),
+                Some("azure-entra".into()),
+                None,
+                fields(&[("tenant_id", "t"), ("client_id", " "), ("bogus", "x")]),
+                SecretValue::new("fixture-azure-value"),
+            )
+            .await;
+        assert!(
+            matches!(r, Response::ExtensionSaved { inbox: Some(_), .. }),
+            "{r:?}"
+        );
+        assert!(lock(&seen).is_empty());
+        assert_eq!(
+            d.inbox.list().unwrap()[0].fields,
+            fields(&[("tenant_id", "t")])
+        );
+    }
+
     #[tokio::test]
     async fn extension_save_unknown_hint_is_manual_without_a_check() {
         let dir = tempfile::tempdir().unwrap();
@@ -2165,6 +2287,7 @@ mod tests {
                 "k".into(),
                 Some("openai".into()),
                 None,
+                BTreeMap::new(),
                 SecretValue::new(format!("sk-{}", "a1B2".repeat(10))),
             )
             .await;
@@ -2184,6 +2307,7 @@ mod tests {
                 "k".into(),
                 Some("openai".into()),
                 None,
+                BTreeMap::new(),
                 SecretValue::new(format!("sk-{}", "a1B2".repeat(10))),
             )
             .await;

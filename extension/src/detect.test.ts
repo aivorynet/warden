@@ -118,6 +118,7 @@ test("provider hints", () => {
   assert.equal(providerFromHost("platform.openai.com"), "openai");
   assert.equal(defaultLabel("gitlab"), "gitlab-token");
   assert.equal(defaultLabel("other"), "token");
+  assert.equal(defaultLabel("manual", "id.atlassian.com"), "atlassian-token");
   assert.equal(defaultLabel("other", "id.atlassian.com"), "atlassian-token");
   assert.equal(defaultLabel("other", "github.com"), "github-token");
   assert.equal(defaultLabel("other", "accounts.hetzner.com"), "hetzner-token");

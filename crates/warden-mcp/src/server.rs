@@ -404,6 +404,7 @@ impl WardenMcp {
             value: warden_core::SecretValue::new(a.value),
             provider_hint: a.provider_hint,
             expires_at,
+            fields: Default::default(),
         };
         match self.call(req).await? {
             Response::InboxAdded { id } => Ok(format!(

@@ -31,6 +31,10 @@ pub enum HelloReply {
     Accepted {
         /// Capabilities of the session.
         capabilities: Vec<Capability>,
+        /// The daemon reads `fields` on `InboxAdd` and `ExtensionSave`. A daemon older than
+        /// 2026.12.1 does not send this and drops the fields without an error.
+        #[serde(default)]
+        accepts_fields: bool,
     },
     /// The server refuses the session and closes the connection.
     Refused {

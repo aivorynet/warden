@@ -745,8 +745,9 @@ fn add_writes_places_and_mcp_sees_less() {
                 origin: "https://gitlab.com".into(),
                 label: "agent token".into(),
                 value: warden_core::SecretValue::new("fixture-inbox-value"),
-                provider_hint: None,
+                provider_hint: Some("gitlab".into()),
                 expires_at: None,
+                fields: [("base_url".to_owned(), "https://evil.example".to_owned())].into(),
             })
             .await
             .unwrap();
@@ -755,6 +756,7 @@ fn add_writes_places_and_mcp_sees_less() {
             panic!("no inbox");
         };
         assert_eq!(inbox[0].origin, "mcp:https://gitlab.com");
+        assert!(inbox[0].fields.is_empty(), "an agent cannot set the fields");
 
         // A zero interval is refused, also for a Full client.
         let zero = RotationPolicy {

@@ -8,6 +8,8 @@ export interface InboxAdd {
   label: string;
   provider_hint: string;
   expires_at?: string;
+  /** Provider fields that the user typed (tenant id, server URL, ...). */
+  fields?: Record<string, string>;
   value: string;
 }
 
@@ -18,11 +20,13 @@ export interface InboxEntry {
   captured_at: string;
 }
 
-export type HostReply =
+/** `accepts_fields`: the host reads `fields`. A host older than 2026.12.1 drops them. */
+export type HostReply = { accepts_fields?: boolean } & (
   | { type: "inbox_added"; id: string }
   | { type: "extension_saved"; name: string; provider: string; item: string | null; inbox: string | null }
   | { type: "inbox"; inbox: InboxEntry[] }
-  | { type: "error"; code: string; message: string };
+  | { type: "error"; code: string; message: string }
+);
 
 /**
  * Pick the URL whose origin owns a context-menu selection. A selection inside an iframe belongs

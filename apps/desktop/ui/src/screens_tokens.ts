@@ -253,7 +253,8 @@ function inboxDetail(e: InboxEntry, more: number, reload: () => void): HTMLEleme
   const ends = h("input", { type: "date", value: e.expires_at ? e.expires_at.slice(0, 10) : "", "aria-label": "End date" });
   // A token captured on a self-hosted GitLab needs that server, not gitlab.com.
   const selfHosted = /^https:\/\/[^/]+$/.test(e.origin) && !/^https:\/\/(www\.)?gitlab\.com$/.test(e.origin);
-  const values: Record<string, string> = selfHosted ? { base_url: `${e.origin}/api/v4` } : {};
+  // The fields that the user typed in the extension win.
+  const values: Record<string, string> = { ...(selfHosted ? { base_url: `${e.origin}/api/v4` } : {}), ...e.fields };
   const fieldRows = h("div", {});
   const showFields = (): void => {
     const ent = entryOf(prov.value);

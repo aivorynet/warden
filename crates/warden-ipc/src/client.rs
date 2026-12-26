@@ -17,6 +17,7 @@ const LONG_TIMEOUT: Duration = Duration::from_secs(120);
 pub struct Client {
     stream: BoxedStream,
     capabilities: Vec<Capability>,
+    accepts_fields: bool,
     broken: bool,
 }
 
@@ -40,9 +41,13 @@ impl Client {
         };
         write_msg(&mut stream, &hello).await?;
         match read_msg(&mut stream).await? {
-            HelloReply::Accepted { capabilities } => Ok(Self {
+            HelloReply::Accepted {
+                capabilities,
+                accepts_fields,
+            } => Ok(Self {
                 stream,
                 capabilities,
+                accepts_fields,
                 broken: false,
             }),
             HelloReply::Refused { message } => Err(WardenError::Ipc(message)),
@@ -52,6 +57,11 @@ impl Client {
     /// Capabilities that the server granted to this session.
     pub fn capabilities(&self) -> &[Capability] {
         &self.capabilities
+    }
+
+    /// The daemon reads the provider fields of a captured token. An older daemon drops them.
+    pub fn accepts_fields(&self) -> bool {
+        self.accepts_fields
     }
 
     /// Send one request and wait for its response.

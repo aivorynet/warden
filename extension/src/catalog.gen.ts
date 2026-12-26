@@ -21,7 +21,9 @@ export const CATALOG: Catalog = {
           "unique": true,
           "prefix": "AKIA"
         }
-      ]
+      ],
+      "fields": [],
+      "multiline": false
     },
     {
       "id": "azure-entra",
@@ -40,7 +42,28 @@ export const CATALOG: Catalog = {
           "unique": true,
           "prefix": null
         }
-      ]
+      ],
+      "fields": [
+        {
+          "key": "tenant_id",
+          "label": "Tenant ID",
+          "placeholder": "00000000-0000-0000-0000-000000000000",
+          "required": true
+        },
+        {
+          "key": "client_id",
+          "label": "Application (client) ID",
+          "placeholder": "00000000-0000-0000-0000-000000000000",
+          "required": true
+        },
+        {
+          "key": "object_id",
+          "label": "Application object ID",
+          "placeholder": "00000000-0000-0000-0000-000000000000",
+          "required": true
+        }
+      ],
+      "multiline": false
     },
     {
       "id": "azure-devops",
@@ -52,7 +75,9 @@ export const CATALOG: Catalog = {
         "dev.azure.com",
         "visualstudio.com"
       ],
-      "tokens": []
+      "tokens": [],
+      "fields": [],
+      "multiline": false
     },
     {
       "id": "azure-ai",
@@ -64,7 +89,9 @@ export const CATALOG: Catalog = {
         "portal.azure.com",
         "ai.azure.com"
       ],
-      "tokens": []
+      "tokens": [],
+      "fields": [],
+      "multiline": false
     },
     {
       "id": "gcp-service-account",
@@ -75,7 +102,9 @@ export const CATALOG: Catalog = {
       "hosts": [
         "console.cloud.google.com"
       ],
-      "tokens": []
+      "tokens": [],
+      "fields": [],
+      "multiline": true
     },
     {
       "id": "gcp-api-key",
@@ -93,7 +122,9 @@ export const CATALOG: Catalog = {
           "unique": false,
           "prefix": "AIza"
         }
-      ]
+      ],
+      "fields": [],
+      "multiline": false
     },
     {
       "id": "cloudflare",
@@ -111,7 +142,9 @@ export const CATALOG: Catalog = {
           "unique": false,
           "prefix": null
         }
-      ]
+      ],
+      "fields": [],
+      "multiline": false
     },
     {
       "id": "gitlab",
@@ -129,7 +162,16 @@ export const CATALOG: Catalog = {
           "unique": true,
           "prefix": "glpat-"
         }
-      ]
+      ],
+      "fields": [
+        {
+          "key": "base_url",
+          "label": "Server API URL",
+          "placeholder": "https://gitlab.com/api/v4",
+          "required": false
+        }
+      ],
+      "multiline": false
     },
     {
       "id": "github",
@@ -153,7 +195,9 @@ export const CATALOG: Catalog = {
           "unique": true,
           "prefix": "github_pat_"
         }
-      ]
+      ],
+      "fields": [],
+      "multiline": false
     },
     {
       "id": "openai",
@@ -189,7 +233,16 @@ export const CATALOG: Catalog = {
           "unique": false,
           "prefix": "sk-"
         }
-      ]
+      ],
+      "fields": [
+        {
+          "key": "project_id",
+          "label": "Project ID (for derived keys)",
+          "placeholder": "proj_abc123",
+          "required": false
+        }
+      ],
+      "multiline": false
     },
     {
       "id": "anthropic",
@@ -208,7 +261,9 @@ export const CATALOG: Catalog = {
           "unique": true,
           "prefix": "sk-ant-api03-"
         }
-      ]
+      ],
+      "fields": [],
+      "multiline": false
     },
     {
       "id": "openrouter",
@@ -219,7 +274,9 @@ export const CATALOG: Catalog = {
       "hosts": [
         "openrouter.ai"
       ],
-      "tokens": []
+      "tokens": [],
+      "fields": [],
+      "multiline": false
     },
     {
       "id": "groq",
@@ -230,7 +287,9 @@ export const CATALOG: Catalog = {
       "hosts": [
         "console.groq.com"
       ],
-      "tokens": []
+      "tokens": [],
+      "fields": [],
+      "multiline": false
     },
     {
       "id": "replicate",
@@ -241,7 +300,9 @@ export const CATALOG: Catalog = {
       "hosts": [
         "replicate.com"
       ],
-      "tokens": []
+      "tokens": [],
+      "fields": [],
+      "multiline": false
     },
     {
       "id": "gemini",
@@ -259,7 +320,9 @@ export const CATALOG: Catalog = {
           "unique": false,
           "prefix": "AIza"
         }
-      ]
+      ],
+      "fields": [],
+      "multiline": false
     },
     {
       "id": "huggingface",
@@ -283,7 +346,9 @@ export const CATALOG: Catalog = {
           "unique": true,
           "prefix": "api_org_"
         }
-      ]
+      ],
+      "fields": [],
+      "multiline": false
     },
     {
       "id": "mistral",
@@ -294,7 +359,9 @@ export const CATALOG: Catalog = {
       "hosts": [
         "console.mistral.ai"
       ],
-      "tokens": []
+      "tokens": [],
+      "fields": [],
+      "multiline": false
     },
     {
       "id": "xai",
@@ -305,7 +372,9 @@ export const CATALOG: Catalog = {
       "hosts": [
         "console.x.ai"
       ],
-      "tokens": []
+      "tokens": [],
+      "fields": [],
+      "multiline": false
     },
     {
       "id": "perplexity",
@@ -323,7 +392,9 @@ export const CATALOG: Catalog = {
           "unique": true,
           "prefix": "pplx-"
         }
-      ]
+      ],
+      "fields": [],
+      "multiline": false
     },
     {
       "id": "deepseek",
@@ -334,7 +405,9 @@ export const CATALOG: Catalog = {
       "hosts": [
         "platform.deepseek.com"
       ],
-      "tokens": []
+      "tokens": [],
+      "fields": [],
+      "multiline": false
     },
     {
       "id": "cohere",
@@ -345,7 +418,9 @@ export const CATALOG: Catalog = {
       "hosts": [
         "dashboard.cohere.com"
       ],
-      "tokens": []
+      "tokens": [],
+      "fields": [],
+      "multiline": false
     },
     {
       "id": "together",
@@ -357,7 +432,9 @@ export const CATALOG: Catalog = {
         "api.together.ai",
         "together.ai"
       ],
-      "tokens": []
+      "tokens": [],
+      "fields": [],
+      "multiline": false
     },
     {
       "id": "command",
@@ -366,7 +443,9 @@ export const CATALOG: Catalog = {
       "engine": "command",
       "level": "rotates",
       "hosts": [],
-      "tokens": []
+      "tokens": [],
+      "fields": [],
+      "multiline": false
     },
     {
       "id": "manual",
@@ -375,11 +454,14 @@ export const CATALOG: Catalog = {
       "engine": "manual",
       "level": "reminder",
       "hosts": [],
-      "tokens": []
+      "tokens": [],
+      "fields": [],
+      "multiline": false
     }
   ]
 };
 
 export interface CatalogToken { name: string; pattern: string; unique: boolean; prefix: string | null }
-export interface CatalogEntry { id: string; label: string; group: string; engine: string; level: "rotates" | "checks" | "reminder"; hosts: string[]; tokens: CatalogToken[] }
+export interface CatalogField { key: string; label: string; placeholder: string | null; required: boolean }
+export interface CatalogEntry { id: string; label: string; group: string; engine: string; level: "rotates" | "checks" | "reminder"; hosts: string[]; tokens: CatalogToken[]; fields: CatalogField[]; multiline: boolean }
 export interface Catalog { updated: string; providers: CatalogEntry[] }

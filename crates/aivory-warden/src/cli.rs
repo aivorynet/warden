@@ -6,6 +6,7 @@ use crate::store::{self, PairingFile};
 use crate::{daemon, duration, mcp_setup, service};
 use chrono::{DateTime, Utc};
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use std::collections::BTreeMap;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -1226,6 +1227,7 @@ async fn build_draft(
     hint_name: Option<String>,
     hint_provider: Option<String>,
     hint_expires: Option<DateTime<Utc>>,
+    hint_fields: &BTreeMap<String, String>,
     cat: &Catalog,
 ) -> Result<ItemDraft> {
     let tty = interactive();
@@ -1247,6 +1249,10 @@ async fn build_draft(
     let inherited = parent_item
         .as_ref()
         .and_then(|p| entry_of(cat, &p.provider))
+        .map(|e| e.id.clone());
+    let hint_id = hint_provider
+        .as_deref()
+        .and_then(|h| catalog_entry(cat, h))
         .map(|e| e.id.clone());
     let entry = match a.provider.take().or(hint_provider).or(inherited) {
         Some(id) => catalog_entry(cat, &id)
@@ -1299,6 +1305,15 @@ async fn build_draft(
         let mut m = base.clone();
         m.extend(own);
         own = m;
+    }
+    // The user typed these fields in the browser extension. An explicit config wins.
+    if hint_id.as_ref() == Some(&entry.id) {
+        for f in &entry.fields {
+            if let Some(v) = hint_fields.get(&f.key) {
+                own.entry(f.key.clone())
+                    .or_insert_with(|| serde_json::json!(v));
+            }
+        }
     }
     // Ask for the catalog fields that are still empty.
     for f in &entry.fields {
@@ -1451,7 +1466,7 @@ async fn add(ctx: &Ctx, a: AddArgs) -> Code {
     let mut c = connect(&ctx.paths).await?;
     let derived = a.item.derived_from.is_some();
     let cat = catalog::load(Some(&ctx.paths.config));
-    let draft = build_draft(&mut c, a.item, None, None, None, &cat).await?;
+    let draft = build_draft(&mut c, a.item, None, None, None, &BTreeMap::new(), &cat).await?;
     if derived {
         let name = draft.name.clone();
         return match call(&mut c, Request::CreateDerived { draft }).await? {
@@ -1732,6 +1747,7 @@ async fn inbox(ctx: &Ctx, cmd: Option<InboxCmd>) -> Code {
                 Some(e.label.clone()),
                 hint,
                 e.expires_at,
+                &e.fields,
                 &cat,
             )
             .await?;

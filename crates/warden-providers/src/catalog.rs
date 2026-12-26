@@ -244,6 +244,13 @@ impl Entry {
         })
     }
 
+    /// The token has line breaks (a Google key file), so a form shows a text box.
+    pub fn multiline(&self) -> bool {
+        self.http
+            .as_ref()
+            .is_some_and(|r| matches!(r.auth, crate::recipe::Auth::GoogleServiceAccount { .. }))
+    }
+
     fn validate(&self) -> Result<()> {
         let bad = |m: &str| Err(WardenError::Config(format!("{}: {m}", self.id)));
         let id_ok = (2..=40).contains(&self.id.len())
@@ -471,10 +478,7 @@ pub fn ui_json(cat: &Catalog) -> Value {
                 "token_page": e.token_page, "note": e.note, "fields": e.fields,
                 "tokens": e.tokens, "docs": e.docs,
                 "sends_to": e.http.as_ref().map(|r| r.hosts()).unwrap_or_default(),
-                // A Google key file has line breaks, so the form shows a text box.
-                "multiline": e.http.as_ref().is_some_and(|r| {
-                    matches!(r.auth, crate::recipe::Auth::GoogleServiceAccount { .. })
-                }),
+                "multiline": e.multiline(),
             })
         })
         .collect();
@@ -607,6 +611,7 @@ providers:
                 json!({
                     "id": e.id, "label": e.label, "group": e.group, "engine": e.engine,
                     "level": e.level(), "hosts": e.hosts, "tokens": e.tokens,
+                    "fields": e.fields, "multiline": e.multiline(),
                 })
             })
             .collect();
@@ -615,7 +620,7 @@ providers:
         }))
         .unwrap();
         let want = format!(
-            "// Generated from catalog/providers.yaml. Do not edit.\n// Run: UPDATE_CATALOG=1 cargo test -p warden-providers catalog\n\nexport const CATALOG: Catalog = {body};\n\nexport interface CatalogToken {{ name: string; pattern: string; unique: boolean; prefix: string | null }}\nexport interface CatalogEntry {{ id: string; label: string; group: string; engine: string; level: \"rotates\" | \"checks\" | \"reminder\"; hosts: string[]; tokens: CatalogToken[] }}\nexport interface Catalog {{ updated: string; providers: CatalogEntry[] }}\n"
+            "// Generated from catalog/providers.yaml. Do not edit.\n// Run: UPDATE_CATALOG=1 cargo test -p warden-providers catalog\n\nexport const CATALOG: Catalog = {body};\n\nexport interface CatalogToken {{ name: string; pattern: string; unique: boolean; prefix: string | null }}\nexport interface CatalogField {{ key: string; label: string; placeholder: string | null; required: boolean }}\nexport interface CatalogEntry {{ id: string; label: string; group: string; engine: string; level: \"rotates\" | \"checks\" | \"reminder\"; hosts: string[]; tokens: CatalogToken[]; fields: CatalogField[]; multiline: boolean }}\nexport interface Catalog {{ updated: string; providers: CatalogEntry[] }}\n"
         );
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),

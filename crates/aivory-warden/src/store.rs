@@ -5,6 +5,7 @@ use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use warden_core::ipc::{Capability, ClientInfo, InboxEntry};
@@ -261,6 +262,8 @@ struct StoredEntry {
     provider_hint: Option<String>,
     #[serde(default)]
     expires_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    fields: BTreeMap<String, String>,
     nonce: String,
     ct: String,
 }
@@ -274,6 +277,7 @@ impl StoredEntry {
             captured_at: self.captured_at,
             provider_hint: self.provider_hint.clone(),
             expires_at: self.expires_at,
+            fields: self.fields.clone(),
         }
     }
 }
@@ -289,6 +293,8 @@ pub struct NewInbox {
     pub provider_hint: Option<String>,
     /// End date.
     pub expires_at: Option<DateTime<Utc>>,
+    /// Provider fields. Never a secret; the file keeps them as plain text.
+    pub fields: BTreeMap<String, String>,
 }
 
 /// The inbox. Values are sealed with a key derived from the vault key.
@@ -351,6 +357,7 @@ impl InboxStore {
             captured_at: Utc::now(),
             provider_hint: meta.provider_hint,
             expires_at: meta.expires_at,
+            fields: meta.fields,
             nonce: hex::encode(nonce),
             ct: hex::encode(ct),
         });
@@ -500,6 +507,7 @@ mod tests {
                     label: "l".into(),
                     provider_hint: None,
                     expires_at: None,
+                    fields: [("tenant_id".to_owned(), "t-1".to_owned())].into(),
                 },
                 &SecretValue::new("synthetic-secret-123"),
             )
@@ -507,6 +515,7 @@ mod tests {
         let raw = std::fs::read_to_string(d.path().join("i.json")).unwrap();
         assert!(!raw.contains("synthetic-secret-123"));
         assert_eq!(s.count(), 1);
+        assert_eq!(s.list().unwrap()[0].fields["tenant_id"], "t-1");
         assert_eq!(s.open(&key, id).unwrap().expose(), "synthetic-secret-123");
         assert!(s.open(&[6u8; 32], id).is_err());
         assert!(s.remove(id).unwrap());

@@ -291,5 +291,7 @@ MANUAL ENTRY IN THE EXTENSION (2026.12.1, 2026-12-26; Paul approved the `fields`
 - Draft: the service worker keeps the form in memory per page origin, 5 minutes at most.
 - 2026.12.1 released (642d2f6, tag on GitLab + GitHub): release run 51955459090 and CI green, 18 assets.
   Built: dist/aivory-warden-2026.12.1-x64.msix, extension/store/save-to-warden-2026.12.1.zip.
-NEXT (Paul): upload the MSIX to Partner Center. When the app is live, upload the extension zip to Edge Add-ons and
+  MS Store submission 5: was still a draft with 2026.12.0 (not submitted on 2026-12-08, against the note above).
+  2026.12.1 MSIX replaced it, Paul submitted it on 2026-12-26: IN CERTIFICATION. The Store goes 2026.11.6 -> 2026.12.1.
+NEXT (Paul): when the app is live in the Store, upload the extension zip to Edge Add-ons and
 the Chrome Web Store. Then test the installed extension with the real app (typed Azure token, GitLab server field).
